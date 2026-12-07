@@ -1,0 +1,13 @@
+[
+  {"id": "P001", "name": "Aashirvaad Wheat Flour 5kg", "price": 260, "stock": 20},
+  {"id": "P002", "name": "India Gate Basmati Rice 5kg", "price": 550, "stock": 12},
+  {"id": "P003", "name": "Tata Salt 1kg", "price": 28, "stock": 50},
+  {"id": "P004", "name": "Sunflower Cooking Oil 1L", "price": 145, "stock": 30},
+  {"id": "P005", "name": "Toor Dal 1kg", "price": 180, "stock": 15},
+  {"id": "P006", "name": "Sugar 1kg", "price": 45, "stock": 40},
+  {"id": "P007", "name": "Parle-G Biscuits 250g", "price": 25, "stock": 60},
+  {"id": "P008", "name": "Bru Instant Coffee 100g", "price": 125, "stock": 10},
+  {"id": "P009", "name": "Colgate Toothpaste 150g", "price": 95, "stock": 18},
+  {"id": "P010", "name": "Surf Excel Detergent 1kg", "price": 210, "stock": 8}
+]
+
