@@ -1,0 +1,9 @@
+# Versions pinned to what is actually installed in .venv (checked with pip freeze).
+# S0 only records the current environment; nothing is upgraded.
+streamlit==1.68.0
+sie-sdk==0.11.6
+numpy==2.5.5
+python-dotenv==1.2.4
+
+# Test-only dependency (added in S0 T0.2). Not needed to run the app.
+pytest==9.2.0

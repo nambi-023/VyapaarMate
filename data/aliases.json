@@ -1,0 +1,69 @@
+{
+  "note": "Aliases authored by the agent for VyapaarMate S1/S4. Hand-written, not learned from user data. Format: catalogue SKU -> list of {alias, language}.",
+  "aliases": {
+    "P001": [
+      {"alias": "aashirvaad maavu", "language": "ta-en"},
+      {"alias": "aashirvaad aata", "language": "hi-en"},
+      {"alias": "ஆஷிர்வாத் மாவு", "language": "ta"},
+      {"alias": "atta", "language": "hi-en"},
+      {"alias": "aata", "language": "hi-en"},
+      {"alias": "wheat flour", "language": "en"}
+    ],
+    "P002": [
+      {"alias": "basmathi rice", "language": "en"},
+      {"alias": "basmati arisi", "language": "ta-en"},
+      {"alias": "பாஸ்மதி அரிசி", "language": "ta"},
+      {"alias": "chawal", "language": "hi-en"}
+    ],
+    "P003": [
+      {"alias": "tata uppu", "language": "ta-en"},
+      {"alias": "tata namak", "language": "hi-en"},
+      {"alias": "டாடா உப்பு", "language": "ta"},
+      {"alias": "uppu", "language": "ta-en"},
+      {"alias": "namak", "language": "hi-en"}
+    ],
+    "P004": [
+      {"alias": "sunflower ennai", "language": "ta-en"},
+      {"alias": "sunflower tel", "language": "hi-en"},
+      {"alias": "சூரியகாந்தி எண்ணெய்", "language": "ta"},
+      {"alias": "ennai", "language": "ta-en"},
+      {"alias": "tel", "language": "hi-en"},
+      {"alias": "cooking oil", "language": "en"}
+    ],
+    "P005": [
+      {"alias": "toor dhal", "language": "en"},
+      {"alias": "thuvaram paruppu", "language": "ta-en"},
+      {"alias": "துவரம் பருப்பு", "language": "ta"},
+      {"alias": "dal", "language": "hi-en"}
+    ],
+    "P006": [
+      {"alias": "sakkarai", "language": "ta-en"},
+      {"alias": "cheeni", "language": "hi-en"},
+      {"alias": "சர்க்கரை", "language": "ta"},
+      {"alias": "sugar", "language": "en"}
+    ],
+    "P007": [
+      {"alias": "parle g biscuit", "language": "en"},
+      {"alias": "parle-g biscuits", "language": "en"},
+      {"alias": "parle-g", "language": "en"},
+      {"alias": "பார்லே-ஜி", "language": "ta"},
+      {"alias": "biscuit", "language": "en"}
+    ],
+    "P008": [
+      {"alias": "bru coffee", "language": "en"},
+      {"alias": "bru kaapi", "language": "ta-en"},
+      {"alias": "ப்ரூ காபி", "language": "ta"}
+    ],
+    "P009": [
+      {"alias": "colgate paste", "language": "en"},
+      {"alias": "pal podi", "language": "ta-en"},
+      {"alias": "கோல்கேட்", "language": "ta"}
+    ],
+    "P010": [
+      {"alias": "surf excel powder", "language": "en"},
+      {"alias": "surf excel podi", "language": "ta-en"},
+      {"alias": "சர்ஃப் எக்செல்", "language": "ta"},
+      {"alias": "washing powder", "language": "en"}
+    ]
+  }
+}

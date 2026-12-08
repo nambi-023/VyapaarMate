@@ -1,14 +1,16 @@
 """VyapaarMate — order desk dashboard.
 
-UI layer only. The Superlinked SIE matcher (matcher.match_product) and the order
-state machine (order_engine.process_order) stay authoritative: every number,
-status and confidence shown here comes from those two functions or from
-products.json. Nothing is seeded, simulated or invented.
+UI layer only. Extraction, SIE retrieval, the decision rules, the business rules,
+the state machine and approval stay authoritative: every number, status and score
+shown here comes from those modules and from the local database. Nothing on
+screen is simulated, and anything blocked (speech, OCR, WhatsApp) is labelled.
 """
 
 from __future__ import annotations
 
+import csv
 import html as html_lib
+import io
 import json
 from datetime import datetime
 from pathlib import Path
@@ -18,28 +20,45 @@ import streamlit as st
 BASE_DIR = Path(__file__).resolve().parent
 CATALOGUE = json.loads((BASE_DIR / "products.json").read_text(encoding="utf-8"))
 
-# Thresholds live in matcher.match_product(); mirrored here for the trace text only.
-MATCH_THRESHOLD = 0.70
-CONFIRM_THRESHOLD = 0.50
+# Thresholds and paths live in config.py; the UI never hardcodes a second copy.
 
-PAGES = ["Dashboard", "New order", "Product catalogue", "Order history"]
+PAGES = [
+    "Dashboard",
+    "New order",
+    "Product catalogue",
+    "Customers",
+    "Order history",
+    "Reports",
+    "Trust & activity",
+]
 
 EXAMPLES = [
     "aashirvaad atta 5 kilo",
     "tata salt 1 kilo",
-    "surf excel 1 kilo",
+    "rendu kilo aashirvaad maavu, oru litre sunflower oil, moonu packet parle-g",
+    "2 packet parle-g, 1 kg sugar",
 ]
 
 try:
+    import config
+    from core import approval as approval_service
+    from core.state_machine import to_legacy
+    from data.seed import ensure_seeded
+    from database import repositories
+    from database.connection import get_connection
     from matcher import MODEL as SIE_MODEL
-    from matcher import match_product
-    from order_engine import process_order
+    from order_engine import prepare_order
+    from services import inventory_service
+    from services.customer_service import find_customer, list_customers
+    from services.invoice_service import invoice_html
+    from services.language import language_label
+    from services.ocr_service import status as ocr_status
+    from services.speech_service import status as speech_status
 
     ENGINE_ERROR = None
 except Exception as exc:  # noqa: BLE001 - surface the real reason in the UI
     SIE_MODEL = None
-    match_product = None
-    process_order = None
+    prepare_order = None
     ENGINE_ERROR = f"{type(exc).__name__}: {exc}"
 
 
@@ -80,16 +99,11 @@ def esc(value) -> str:
 STATUS = {
     "PENDING": ("Pending", "grey"),
     "REJECTED": ("Rejected", "red"),
+    "CANCELLED": ("Cancelled", "grey"),
     "CLARIFICATION_REQUIRED": ("Needs clarification", "grey"),
     "CUSTOMER_CONFIRMATION_REQUIRED": ("Customer confirmation", "blue"),
-    "ON_HOLD": ("Insufficient stock", "red"),
+    "ON_HOLD": ("On hold", "red"),
     "AWAITING_HUMAN_APPROVAL": ("Awaiting approval", "amber"),
-}
-
-DECISION_TRACE_VALUE = {
-    "MATCH": ("match", ""),
-    "CONFIRM": ("confirm", "warn"),
-    "CLARIFY": ("clarify", "off"),
 }
 
 BADGE_TONE = {"green": "green", "amber": "amber", "red": "red", "grey": "grey", "blue": "blue"}
@@ -116,66 +130,90 @@ def named_status_badge(status: str | None, operator: str | None = None) -> tuple
 # --------------------------------------------------------------------------- state
 
 
+def db():
+    return get_connection()
+
+
+def current_business() -> dict:
+    return ensure_seeded(db())
+
+
 def init_state() -> None:
-    st.session_state.setdefault("result", None)
+    st.session_state.setdefault("prepared", None)
     st.session_state.setdefault("approval", None)
+    st.session_state.setdefault("verification", None)
+    st.session_state.setdefault("idempotency_key", None)
     st.session_state.setdefault("engine_error", None)
     st.session_state.setdefault("form_error", None)
-    st.session_state.setdefault("log", [])
-    # The order form is rebuilt from a new key whenever a chip prefills it or the
-    # desk is reset, so the widgets inside the form pick up the new value.
     st.session_state.setdefault("form_gen", 0)
     st.session_state.setdefault("draft_message", "")
+    st.session_state.setdefault("customer_key", "walk-in")
+    st.session_state.setdefault("flash", None)
 
 
-def record_engine_run(text: str, quantity: int, order: dict, decision: str, confidence) -> None:
-    """One row of real session history per process_order() call."""
-    st.session_state["log"].insert(
-        0,
-        {
-            "time": datetime.now().strftime("%H:%M"),
-            "request": text,
-            "quantity": quantity,
-            "product": order.get("product"),
-            "total": order.get("total"),
-            "status": order.get("status"),
-            "decision": decision,
-            "confidence": confidence,
-            "operator": None,
-        },
+def flash(kind: str, message: str) -> None:
+    """Store a one-shot message that survives the st.rerun() after a write."""
+    st.session_state["flash"] = (kind, message)
+
+
+def render_flash() -> None:
+    item = st.session_state.pop("flash", None)
+    if not item:
+        return
+    kind, message = item
+    st.markdown(
+        f'<div class="vm-note {kind}">{esc(message)}</div>', unsafe_allow_html=True
     )
 
 
-def evaluate(text: str, quantity: int) -> None:
-    """Run the real matcher and the real order engine; store what they return."""
+def _run(text: str, **kwargs) -> None:
+    """Shared entry point: prepare an order and store the result for the UI."""
     st.session_state["engine_error"] = None
+    st.session_state["verification"] = None
+    st.session_state["approval"] = None
+
+    customer = None
+    key = st.session_state.get("customer_key")
+    if key and key != "walk-in":
+        customer = find_customer(db(), key)
+
     try:
-        decision, ranked = match_product(text)
-        order = process_order(text, quantity)
+        prepared = prepare_order(
+            text,
+            customer=customer,
+            business=current_business(),
+            conn=db(),
+            **kwargs,
+        )
     except Exception as exc:  # noqa: BLE001
         st.session_state["engine_error"] = f"{type(exc).__name__}: {exc}"
+        st.session_state["prepared"] = None
         return
 
-    confidence = ranked[0]["confidence"] if ranked else None
-    st.session_state["result"] = {
-        "order": order,
-        "decision": decision,
-        "confidence": confidence,
-        "top": ranked[:3],
-    }
-    st.session_state["approval"] = None
-    record_engine_run(text, quantity, order, decision, confidence)
+    st.session_state["prepared"] = prepared
+    st.session_state["idempotency_key"] = approval_service.new_idempotency_key()
 
 
-def _mark_operator(action: str) -> None:
-    log = st.session_state.get("log") or []
-    if log and log[0].get("operator") is None:
-        log[0]["operator"] = action
-    st.session_state["approval"] = action
+def evaluate(text: str, assumed_quantity: int = 1) -> None:
+    _run(text, assumed_quantity=assumed_quantity)
+
+
+def evaluate_items(items: list[dict]) -> None:
+    """Re-run with line items the operator has already settled (no extraction)."""
+    text = ", ".join(item.get("product_phrase") or item.get("raw") or "" for item in items)
+    _run(text, items=items)
 
 
 def cb_reset() -> None:
-    for key in ("result", "approval", "engine_error", "form_error", "draft_message"):
+    for key in (
+        "prepared",
+        "approval",
+        "engine_error",
+        "form_error",
+        "draft_message",
+        "verification",
+        "idempotency_key",
+    ):
         st.session_state.pop(key, None)
     st.session_state["form_gen"] = int(st.session_state.get("form_gen", 0)) + 1
 
@@ -186,59 +224,142 @@ def cb_example(text: str) -> None:
 
 
 def cb_approve() -> None:
-    _mark_operator("approved")
+    prepared = st.session_state.get("prepared") or {}
+    order_id = prepared.get("db_order_id")
+    if not order_id:
+        st.session_state["engine_error"] = "This draft was not saved, so it cannot be approved."
+        return
+    try:
+        verification = approval_service.commit(
+            db(), order_id, idempotency_key=st.session_state.get("idempotency_key")
+        )
+    except Exception as exc:  # noqa: BLE001
+        st.session_state["engine_error"] = f"{type(exc).__name__}: {exc}"
+        return
+    st.session_state["verification"] = verification
+    st.session_state["approval"] = "approved" if verification.ok else None
 
 
 def cb_reject() -> None:
-    _mark_operator("rejected")
+    prepared = st.session_state.get("prepared") or {}
+    order_id = prepared.get("db_order_id")
+    if not order_id:
+        return
+    try:
+        approval_service.reject(db(), order_id, note="rejected in the order desk")
+    except Exception as exc:  # noqa: BLE001
+        st.session_state["engine_error"] = f"{type(exc).__name__}: {exc}"
+        return
+    st.session_state["approval"] = "rejected"
+
+
+def _first_line(label: str) -> dict | None:
+    prepared = st.session_state.get("prepared") or {}
+    for line in prepared.get("items") or []:
+        if line.get("label") == label:
+            return line
+    return None
 
 
 def cb_confirm_match() -> None:
-    """The customer said yes: re-run the engine with the exact product name."""
-    result = st.session_state.get("result") or {}
-    top = result.get("top") or []
-    order = result.get("order") or {}
-    if top:
-        evaluate(top[0]["name"], int(order.get("quantity", 1)))
+    """Customer accepted the proposals: re-run every settled line by exact name."""
+    prepared = st.session_state.get("prepared") or {}
+    items = [
+        {
+            "raw": line["product"],
+            "product_phrase": line["product"],
+            "quantity": int(line.get("quantity") or 1),
+        }
+        for line in prepared.get("items") or []
+        if line.get("product") and line.get("label") in {"match", "needs_confirmation"}
+    ]
+    if items:
+        evaluate_items(items)
 
 
 def cb_use_stock() -> None:
-    """Customer accepts the available quantity: re-run the engine at stock level."""
-    result = st.session_state.get("result") or {}
-    top = result.get("top") or []
-    order = result.get("order") or {}
-    if not top:
-        return
-    stock = int(top[0].get("stock", 1))
-    evaluate(top[0]["name"], max(1, min(int(order.get("quantity", 1)), stock)))
+    """Customer accepts the available quantity."""
+    prepared = st.session_state.get("prepared") or {}
+    for line in prepared.get("items") or []:
+        if line.get("status") == "ON_HOLD" and line.get("product"):
+            evaluate(line["product"], max(1, int(line.get("stock") or 1)))
+            return
 
 
 # --------------------------------------------------------------------------- derived data
 
 
+def catalogue_rows() -> list[dict]:
+    """Live stock from the database, so approvals are reflected immediately."""
+    return repositories.list_products(db(), current_business()["id"])
+
+
 def total_stock() -> int:
-    return sum(int(p.get("stock", 0)) for p in CATALOGUE)
+    return sum(int(p.get("stock", 0)) for p in catalogue_rows())
 
 
-def orders_processed() -> int:
-    return len(st.session_state.get("log") or [])
+def sku_count() -> int:
+    try:
+        return len(catalogue_rows())
+    except Exception:  # noqa: BLE001 - database not ready yet
+        return len(CATALOGUE)
 
 
-def pending_approvals() -> int:
-    return sum(
-        1
-        for record in (st.session_state.get("log") or [])
-        if record.get("status") == "AWAITING_HUMAN_APPROVAL" and not record.get("operator")
-    )
+def customer_names() -> dict[int, str]:
+    return {int(row["id"]): row["name"] for row in list_customers(db())}
+
+
+def kpi_counts() -> dict:
+    return repositories.kpis(db(), current_business()["id"])
+
+
+def recent_orders(limit: int = 8) -> list[dict]:
+    return repositories.list_orders(db(), current_business()["id"], limit=limit)
+
+
+def order_views(orders: list[dict]) -> list[dict]:
+    """Flatten stored orders into the shape the activity and history tables use."""
+    names_by_row_id = {p["row_id"]: p["name"] for p in catalogue_rows()}
+    views = []
+    for order in orders:
+        items = order.get("items") or []
+        names = (
+            ", ".join(
+                names_by_row_id.get(item.get("product_id"))
+                or f"{item['raw_name']} (unmatched)"
+                for item in items
+            )
+            or "No lines"
+        )
+        scores = [item["match_score"] for item in items if item.get("match_score") is not None]
+        status = order.get("status")
+        views.append(
+            {
+                "time": (order.get("created_at") or "")[11:16],
+                "request": order.get("raw_message"),
+                "product": names,
+                "quantity": sum(int(item.get("requested_qty") or 0) for item in items),
+                "total": order["total_minor"] / 100
+                if order.get("total_minor") is not None
+                else None,
+                "status": to_legacy(status),
+                "operator": "approved"
+                if status == "COMPLETED"
+                else ("rejected" if status == "REJECTED" else None),
+                "confidence": max(scores) if scores else None,
+            }
+        )
+    return views
 
 
 def filtered_catalogue(query: str) -> list[dict]:
+    rows = catalogue_rows()
     needle = (query or "").strip().lower()
     if not needle:
-        return CATALOGUE
+        return rows
     return [
         p
-        for p in CATALOGUE
+        for p in rows
         if needle in p["name"].lower() or needle in p["id"].lower()
     ]
 
@@ -312,8 +433,7 @@ div[data-testid="stLayoutWrapper"]:has(> .st-key-side_status){margin-top:auto;}
 .vm-lede{font-size:13.5px;color:var(--vm-muted);margin:7px 0 0;max-width:640px;line-height:1.55;}
 
 /* ---------------------------------------------------------------- cards */
-.st-key-card_order, .st-key-card_review, .st-key-card_catalogue,
-.st-key-card_activity, .st-key-card_insight{
+[class*="st-key-card_"]{
   background:var(--vm-card);border:1px solid var(--vm-line);border-radius:16px;
   padding:17px 18px 15px;box-shadow:var(--vm-shadow);
 }
@@ -435,6 +555,12 @@ button[data-testid="stBaseButton-tertiary"]{background:#F4F8F5;border:1px solid 
 button[data-testid="stBaseButton-tertiary"] p{font-size:11.5px;font-weight:500;color:var(--vm-green-d);}
 button[data-testid="stBaseButton-tertiary"]:hover{background:#EAF3EE;border-color:#CFE4D8;}
 
+[data-testid="stTabs"] [data-baseweb="tab-list"]{gap:2px;border-bottom:1px solid var(--vm-line);}
+[data-testid="stTabs"] [data-baseweb="tab"]{font-size:12.5px;font-weight:600;color:#6E6C64;
+  padding:6px 12px;}
+[data-testid="stTabs"] [aria-selected="true"]{color:var(--vm-green-d);}
+[data-testid="stTabs"] [data-baseweb="tab-highlight"]{background:var(--vm-green);}
+
 [data-testid="stWidgetLabel"] p{font-size:12px;font-weight:500;color:#4A4841;}
 textarea{font-size:13px !important;}
 [data-testid="stTextInput"] input{border-radius:10px;font-size:13px;}
@@ -501,29 +627,40 @@ def kpi_card(icon: str, tint: str, label: str, value: str, note: str) -> str:
 
 
 def kpi_html() -> str:
+    try:
+        stats = kpi_counts()
+    except Exception:  # noqa: BLE001 - the sidebar already reports engine trouble
+        stats = {"orders_today": 0, "pending": 0, "on_hold": 0, "open_value_minor": 0}
+
     cards = "".join(
         [
             kpi_card(
                 ICON_BOX,
                 "em",
-                "Catalogue products",
-                str(len(CATALOGUE)),
-                "SKUs loaded from products.json",
+                "Orders today",
+                str(stats["orders_today"]),
+                "stored in the local database",
             ),
-            kpi_card(ICON_STACK, "teal", "Units in stock", str(total_stock()), "sum of SKU stock"),
+            kpi_card(
+                ICON_STACK,
+                "teal",
+                "Units in stock",
+                str(total_stock()),
+                "live catalogue stock",
+            ),
             kpi_card(
                 ICON_ORDER,
                 "amber",
-                "Orders processed",
-                str(orders_processed()),
-                "engine runs this session",
+                "Pending approvals",
+                str(stats["pending"]),
+                "waiting for your decision",
             ),
             kpi_card(
                 ICON_CLOCK,
                 "rose",
-                "Pending approvals",
-                str(pending_approvals()),
-                "waiting for your decision",
+                "On hold",
+                str(stats["on_hold"]),
+                f"₹{stats['open_value_minor'] / 100:,.0f} open value",
             ),
         ]
     )
@@ -577,18 +714,22 @@ def render_sidebar() -> str:
                 dot_state = "off"
                 title = "SIE unavailable"
                 meta = "Matcher failed to start — orders are blocked."
+            elif (st.session_state.get("prepared") or {}).get("sie", {}).get("degraded"):
+                dot_state = "off"
+                title = "SIE degraded"
+                meta = "Last call failed; the local fallback vector was used and is labelled."
             else:
                 dot_state = ""
                 title = "SIE connected"
-                meta = f"{SIE_MODEL} · {len(CATALOGUE)} SKUs embedded"
+                meta = f"{SIE_MODEL} · {sku_count()} SKUs embedded"
             st.markdown(
                 f"""
 <div class="vm-ss">
   <div class="vm-ss-top {dot_state}"><span class="vm-dot"></span>{esc(title)}</div>
   <div class="vm-ss-meta">{esc(meta)}</div>
 </div>
-<div class="vm-side-foot">Session data only.<br>No invoice, ERP or messaging
-system is connected.</div>
+<div class="vm-side-foot">Demo business · SQLite.<br>Bills are local HTML; no ERP or
+messaging system is connected.</div>
 """,
                 unsafe_allow_html=True,
             )
@@ -680,9 +821,9 @@ def render_activity(records: list[dict], limit: int = 5) -> None:
 def render_history(records: list[dict]) -> None:
     if not records:
         st.markdown(
-            '<div class="vm-empty"><div class="t">Nothing in this session yet</div>'
-            '<div class="d">Order history is built from the orders you process here. Reloading '
-            "the page or restarting the app clears it.</div></div>",
+            '<div class="vm-empty"><div class="t">No orders stored yet</div>'
+            '<div class="d">Every order you prepare is written to the local SQLite database, '
+            "so it survives a reload and an app restart.</div></div>",
             unsafe_allow_html=True,
         )
         return
@@ -722,9 +863,25 @@ def render_new_order() -> None:
         st.markdown(
             '<div class="vm-eyebrow">New order</div>'
             '<div class="vm-ptitle">Customer message</div>'
-            '<div class="vm-pnote">Type what the customer asked, in Hindi, English or mixed. '
-            "The matcher reads the words, not the spelling.</div>",
+            '<div class="vm-pnote">Tamil, Tanglish, Hindi or English. One message can hold '
+            "several products; quantities are read from the words, not the spelling.</div>",
             unsafe_allow_html=True,
+        )
+
+        customers = list_customers(db())
+        options = {"walk-in": "Walk-in customer · no credit rules"}
+        options.update(
+            {
+                row["key"]: f"{row['name']} · limit ₹{row['credit_limit_paise'] / 100:,.0f}"
+                for row in customers
+            }
+        )
+        st.selectbox(
+            "Customer",
+            list(options),
+            format_func=lambda key: options[key],
+            key="customer_key",
+            help="Demo customer records. Credit and pricing rules apply to saved customers.",
         )
 
         st.markdown('<div class="vm-hint">Try an example</div>', unsafe_allow_html=True)
@@ -764,11 +921,12 @@ def render_new_order() -> None:
             )
 
             st.number_input(
-                "Quantity",
+                "Quantity if the message has none",
                 min_value=1,
-                max_value=1000,
+                max_value=config.MAX_QUANTITY,
                 step=1,
                 key=qty_key,
+                help="Used only for lines that contain no quantity, and shown in amber when used.",
                 **qty_kwargs,
             )
 
@@ -786,6 +944,17 @@ def render_new_order() -> None:
             key="reset_form",
             help="Clear the order in review and the form.",
         )
+
+        if speech_status and ocr_status:
+            speech = speech_status()
+            ocr = ocr_status()
+            st.markdown(
+                '<div class="vm-hint" style="margin-top:14px">Voice and photo input</div>'
+                f'<div class="vm-note small"><b>Voice:</b> {"available" if speech.available else "not configured"} '
+                f'— {esc(speech.reason)}<br><b>Photo/OCR:</b> '
+                f'{"available" if ocr.available else "not configured"} — {esc(ocr.reason)}</div>',
+                unsafe_allow_html=True,
+            )
 
         if process_clicked:
             text = (st.session_state.get(msg_key) or "").strip()
@@ -809,13 +978,23 @@ def render_new_order() -> None:
             )
 
 
+def line_pill(line: dict) -> tuple[str, str]:
+    label = line.get("label")
+    if line.get("status") == "ON_HOLD" or label == "match" and line.get("status") == "ON_HOLD":
+        return ("stock hold", "red")
+    if label == "needs_confirmation":
+        return ("needs confirm", "amber")
+    if label == "abstain":
+        return ("abstain", "grey")
+    return ("match", "green")
+
+
 def render_review() -> None:
-    result = st.session_state.get("result")
+    prepared = st.session_state.get("prepared")
     approval = st.session_state.get("approval")
-    order = result["order"] if result else None
 
     with st.container(key="card_review"):
-        label, tone = named_status_badge(order.get("status") if order else None, approval)
+        label, tone = named_status_badge(prepared.get("status") if prepared else None, approval)
         st.markdown(
             f'<div class="vm-chead"><div class="vm-eyebrow">Order review</div>'
             f'<div class="vm-pill {tone}">{esc(label)}</div></div>',
@@ -824,78 +1003,86 @@ def render_review() -> None:
 
         if st.session_state.get("engine_error"):
             st.markdown(
-                f'<div class="vm-note bad"><b>The engine call failed.</b> '
+                f'<div class="vm-note bad"><b>Action failed.</b> '
                 f'{esc(st.session_state["engine_error"])}</div>',
                 unsafe_allow_html=True,
             )
 
-        if not result:
+        if not prepared:
             st.markdown(
                 """
 <div class="vm-empty">
   <div class="t">No order in review</div>
-  <div class="d">Process a customer message and the matcher identifies the SKU, checks
-  stock and hands the order to you for a decision.</div>
+  <div class="d">Process a customer message and the desk extracts every product,
+  matches it with SIE, checks stock and credit, then hands the order to you.</div>
 </div>
 """,
                 unsafe_allow_html=True,
             )
             return
 
-        status = order.get("status")
-        top = result["top"]
-        best = top[0] if top else None
-        proposed = status == "CUSTOMER_CONFIRMATION_REQUIRED"
+        lines = prepared.get("items") or []
+        status = prepared.get("status")
 
-        if proposed and best:
-            product_value, product_label, product_dim = best["name"], "Proposed product", ""
-        elif order.get("product"):
-            product_value, product_label, product_dim = order["product"], "Matched product", ""
-        elif status == "CLARIFICATION_REQUIRED":
-            product_value, product_label, product_dim = "Not identified", "Matched product", " dim"
-        else:
-            product_value, product_label, product_dim = "—", "Matched product", " dim"
-
-        if order.get("total") is not None:
-            total_value, total_dim = inr(order["total"]), ""
-        else:
-            total_value, total_dim = "—", " dim"
-
+        customer_name = prepared.get("customer") or "Walk-in"
         st.markdown(
             f"""
+<div class="vm-conf-m" style="margin:2px 0 10px">
+  <span class="vm-pill blue">{esc(prepared.get("language_label"))}</span>
+  <span style="margin-left:8px">Customer: <b>{esc(customer_name)}</b></span>
+  <span style="margin-left:8px">{len(lines)} line(s)</span>
+</div>
+""",
+            unsafe_allow_html=True,
+        )
+
+        rows = ""
+        for line in lines:
+            pill_label, pill_tone = line_pill(line)
+            qty = line.get("quantity")
+            assumed = (
+                ' <span style="color:#A2621A;font-size:10px;font-weight:600">assumed</span>'
+                if line.get("qty_assumed")
+                else ""
+            )
+            amount = (
+                inr(round((line.get("line_total_paise") or 0) / 100))
+                if line.get("line_total_paise") is not None
+                else "—"
+            )
+            product = line.get("product") or "Not identified"
+            rows += (
+                f"<tr><td>{esc(product)}"
+                f"<div class='vm-act-m'>{esc(line.get('product_phrase'))}</div></td>"
+                f"<td class='r'>{esc(qty)}{assumed}</td>"
+                f"<td><span class='vm-pill {pill_tone}'>{esc(pill_label)}</span> "
+                f"<span class='vm-act-m'>{line.get('score', 0):.3f}</span></td>"
+                f"<td class='r mono'>{esc(amount)}</td></tr>"
+            )
+
+        total_value = inr(prepared["total"]) if prepared.get("total") is not None else "—"
+        total_dim = "" if prepared.get("total") is not None else " dim"
+        table = (
+            f'<table class="vm-table"><thead><tr><th>Product</th><th class="r">Qty</th>'
+            f'<th>Match</th><th class="r">Line</th></tr></thead><tbody>{rows}</tbody></table>'
+            if lines
+            else '<div class="vm-note bad small"><b>No lines were created.</b> The guard '
+            "layer refused this message before any matching ran.</div>"
+        )
+        st.markdown(
+            f"""
+{table}
 <div class="vm-stats">
-  <div class="vm-stat"><div class="l">{esc(product_label)}</div>
-    <div class="v name{product_dim}">{esc(product_value)}</div></div>
-  <div class="vm-stat"><div class="l">Quantity</div>
-    <div class="v">{esc(order.get("quantity"))}</div></div>
+  <div class="vm-stat"><div class="l">Lines</div>
+    <div class="v">{len(lines)}</div></div>
+  <div class="vm-stat"><div class="l">Language</div>
+    <div class="v name">{esc(prepared.get("language_label"))}</div></div>
   <div class="vm-stat"><div class="l">Order total</div>
     <div class="v{total_dim}">{esc(total_value)}</div></div>
 </div>
 """,
             unsafe_allow_html=True,
         )
-
-        if result["confidence"] is not None:
-            ring_tone = {"MATCH": "green", "CONFIRM": "amber", "CLARIFY": "grey"}.get(
-                result["decision"], "grey"
-            )
-            st.markdown(
-                f"""
-<div class="vm-conf">
-  <div class="vm-conf-ring">{donut(result["confidence"], ring_tone)}</div>
-  <div class="vm-conf-body">
-    <div class="vm-conf-t">Match confidence</div>
-    <div class="vm-conf-d">
-      <span class="vm-pill {ring_tone}">{esc(result["decision"])}</span>
-      <span class="vm-conf-t" style="font-weight:600">{result["confidence"]:.3f}</span>
-    </div>
-    <div class="vm-conf-m">MATCH ≥ {MATCH_THRESHOLD:.2f} · CONFIRM ≥ {CONFIRM_THRESHOLD:.2f} ·
-    cosine similarity over {len(CATALOGUE)} SKUs</div>
-  </div>
-</div>
-""",
-                unsafe_allow_html=True,
-            )
 
         if approval is None:
             note_tone = {
@@ -906,33 +1093,58 @@ def render_review() -> None:
                 "REJECTED": "bad",
             }.get(status, "")
             st.markdown(
-                f'<div class="vm-note {note_tone}">{esc(order.get("message"))}</div>',
+                f'<div class="vm-note {note_tone}">{esc(prepared.get("message"))}</div>',
                 unsafe_allow_html=True,
             )
 
-        render_actions(status, result, approval)
-
-        if top:
-            with st.expander(f"Top matches · {len(top)} of {len(CATALOGUE)} SKUs"):
-                rows = "".join(
-                    f'<div class="vm-tr"><div class="n">{index}</div>'
-                    f'<div><div class="l">{esc(item["name"])}</div>'
-                    f'<div class="d">{esc(item["id"])} · {inr(item["price"])} · '
-                    f'{item["stock"]} in stock</div></div>'
-                    f'<div class="v">{item["confidence"]:.3f}</div></div>'
-                    for index, item in enumerate(top, start=1)
+        for rule in prepared.get("rules") or []:
+            if rule["severity"] == "hold" and rule["message"] != prepared.get("message"):
+                st.markdown(
+                    f'<div class="vm-note bad small">{esc(rule["message"])}</div>',
+                    unsafe_allow_html=True,
                 )
-                st.markdown(f'<div class="vm-trace">{rows}</div>', unsafe_allow_html=True)
+
+        render_actions(status, prepared, approval)
+
+        with st.expander("Why these matches"):
+            body = ""
+            for index, line in enumerate(lines, start=1):
+                reasons = " · ".join(line.get("reasons") or []) or "No reasons recorded."
+                alternatives = ", ".join(
+                    f'{alt["name"]} ({alt["score"]:.3f})' for alt in line.get("alternatives") or []
+                )
+                body += (
+                    f'<div class="vm-tr"><div class="n">{index}</div>'
+                    f'<div><div class="l">{esc(line.get("product_phrase"))}</div>'
+                    f'<div class="d">{esc(reasons)}</div>'
+                    f'<div class="d">Alternatives: {esc(alternatives or "none above the floor")}</div>'
+                    f'</div><div class="v">{line.get("score", 0):.3f}</div></div>'
+                )
+            st.markdown(f'<div class="vm-trace">{body}</div>', unsafe_allow_html=True)
+
+        with st.expander(f"Customer reply · {prepared.get('language_label')}"):
+            st.code(prepared.get("reply") or "", language=None)
+            st.markdown(
+                '<div class="vm-pnote" style="margin:0">Draft only — paste it into your own '
+                "WhatsApp or billing app. VyapaarMate does not send messages.</div>",
+                unsafe_allow_html=True,
+            )
 
 
-def render_actions(status: str, result: dict, approval: str | None) -> None:
-    top = result["top"]
-    best = top[0] if top else None
+def render_actions(status: str, prepared: dict, approval: str | None) -> None:
+    verification = st.session_state.get("verification")
+    order_id = prepared.get("db_order_id")
 
     if approval == "approved":
+        ok = bool(getattr(verification, "ok", False))
+        verified = bool(getattr(verification, "verified", False))
+        detail = getattr(verification, "message", "")
+        stock = getattr(verification, "stock_after", {}) or {}
+        tone = "ok" if ok and verified else "bad"
+        stock_text = ", ".join(f"{sku}: {qty}" for sku, qty in stock.items()) or "unchanged"
         st.markdown(
-            '<div class="vm-note ok small">Approved by the operator in this session. No invoice or '
-            "ERP system is connected, so nothing is sent downstream.</div>",
+            f'<div class="vm-note {tone} small"><b>Approved.</b> {esc(detail)}<br>'
+            f"Stock now — {esc(stock_text)}. Order #{esc(order_id)}.</div>",
             unsafe_allow_html=True,
         )
         st.button("Start a new order", width="stretch", on_click=cb_reset, key="new_after_approve")
@@ -940,8 +1152,8 @@ def render_actions(status: str, result: dict, approval: str | None) -> None:
 
     if approval == "rejected":
         st.markdown(
-            '<div class="vm-note bad small">Rejected by the operator in this session. The customer '
-            "still needs a reply.</div>",
+            '<div class="vm-note bad small">Rejected by the operator and recorded in the audit '
+            f'trail. Order #{esc(order_id)}. No stock was reserved.</div>',
             unsafe_allow_html=True,
         )
         st.button("Start a new order", width="stretch", on_click=cb_reset, key="new_after_reject")
@@ -949,7 +1161,9 @@ def render_actions(status: str, result: dict, approval: str | None) -> None:
 
     if status == "AWAITING_HUMAN_APPROVAL":
         st.markdown(
-            '<div class="vm-hint" style="margin-top:13px">Operator decision</div>',
+            '<div class="vm-hint" style="margin-top:13px">Operator decision</div>'
+            f'<div class="vm-pnote" style="margin:0 0 8px">Draft saved as order '
+            f"#{esc(order_id)}. Approval commits stock in one transaction and re-reads it.</div>",
             unsafe_allow_html=True,
         )
         approve_col, reject_col = st.columns([1, 1], gap="small")
@@ -966,18 +1180,19 @@ def render_actions(status: str, result: dict, approval: str | None) -> None:
         return
 
     if status == "CUSTOMER_CONFIRMATION_REQUIRED":
+        line = _first_line("needs_confirmation") or {}
         st.markdown(
-            '<div class="vm-hint" style="margin-top:13px">Customer reply</div>',
+            '<div class="vm-hint" style="margin-top:13px">Customer confirmation</div>',
             unsafe_allow_html=True,
         )
-        if best:
+        if line.get("product"):
             st.button(
-                f"Customer confirmed \u201c{best['name']}\u201d",
+                f"Customer confirmed \u201c{line['product']}\u201d",
                 type="primary",
                 width="stretch",
                 on_click=cb_confirm_match,
                 key="confirm_match",
-                help="Re-runs the matcher and the order engine with the exact product name.",
+                help="Re-runs the desk with the exact catalogue name.",
             )
         st.button(
             "Not this product — start over",
@@ -988,38 +1203,33 @@ def render_actions(status: str, result: dict, approval: str | None) -> None:
         return
 
     if status == "ON_HOLD":
-        stock = int(best["stock"]) if best else 0
+        line = next(
+            (item for item in prepared.get("items") or [] if item.get("status") == "ON_HOLD"),
+            {},
+        )
+        stock = int(line.get("stock") or 0)
         st.markdown(
-            '<div class="vm-hint" style="margin-top:13px">Adjust and retry</div>',
+            '<div class="vm-hint" style="margin-top:13px">This order is on hold</div>',
             unsafe_allow_html=True,
         )
-        if best and stock > 0:
+        if line.get("product") and stock > 0:
             st.button(
-                f"Order {stock} units instead",
+                f"Order {stock} units of {line['product']} instead",
                 type="primary",
                 width="stretch",
                 on_click=cb_use_stock,
                 key="use_stock",
-                help="Re-runs the order engine at the available quantity.",
+                help="Re-runs the desk at the available quantity.",
             )
         st.button("Start over", width="stretch", on_click=cb_reset, key="hold_reset")
         return
 
     if status == "CLARIFICATION_REQUIRED":
-        draft = (
-            f'Namaste! We could not confidently identify "{result["order"].get("request", "")}". '
-            "Could you share the brand name and pack size, for example 1 kg or 5 kg?"
-        )
         st.markdown(
             '<div class="vm-hint" style="margin-top:13px">Draft reply for the customer</div>',
             unsafe_allow_html=True,
         )
-        st.code(draft, language=None)
-        st.markdown(
-            '<div class="vm-pnote" style="margin:0 0 8px">Copy this into your own WhatsApp or '
-            "billing app — VyapaarMate does not send messages.</div>",
-            unsafe_allow_html=True,
-        )
+        st.code(prepared.get("reply") or "", language=None)
         st.button("Start over", width="stretch", on_click=cb_reset, key="clarify_reset")
         return
 
@@ -1029,87 +1239,113 @@ def render_actions(status: str, result: dict, approval: str | None) -> None:
 # --------------------------------------------------------------------------- trace
 
 
-def _trace_rows(result: dict, approval: str | None) -> list[tuple[str, str, str, str]]:
-    order = result["order"]
-    decision = result["decision"]
-    confidence = result["confidence"]
-    top = result["top"]
-    status = order.get("status")
-    best = top[0] if top else None
+def _trace_rows(prepared: dict, approval: str | None) -> list[tuple[str, str, str, str]]:
+    lines = prepared.get("items") or []
+    sie = prepared.get("sie") or {}
+    verification = st.session_state.get("verification")
+    status = prepared.get("status")
 
-    reached_stock = status in {"ON_HOLD", "AWAITING_HUMAN_APPROVAL"} or approval is not None
+    assumed = sum(1 for line in lines if line.get("qty_assumed"))
+    extract_detail = f"{len(lines)} line(s) parsed from the message"
+    if assumed:
+        extract_detail += f" · {assumed} quantity assumed"
 
-    if approval == "rejected":
-        approval_value, approval_tone = "rejected by operator", "warn"
-    elif approval == "approved":
-        approval_value, approval_tone = "approved by operator", ""
+    decisions = (
+        "; ".join(
+            f'{line.get("product_phrase")} -> {line.get("product") or "no match"} '
+            f'({(line.get("score") or 0):.3f})'
+            for line in lines
+        )
+        or "No lines"
+    )
+
+    labels = {line.get("label") for line in lines}
+    if "abstain" in labels:
+        decision_value, decision_tone = "abstain", "off"
+    elif "needs_confirmation" in labels:
+        decision_value, decision_tone = "confirm", "warn"
+    else:
+        decision_value, decision_tone = "match", ""
+
+    rules = prepared.get("rules") or []
+    holds = [rule for rule in rules if rule["severity"] == "hold"]
+    rules_detail = " · ".join(rule["message"] for rule in rules) or "No customer rules applied"
+    rules_value = "hold" if holds else ("pass" if rules else "walk-in")
+    rules_tone = "warn" if holds else ""
+
+    latency = sie.get("latency_ms") or 0
+    if sie.get("degraded"):
+        embedding_value, embedding_tone = "fallback", "warn"
+    elif latency:
+        embedding_value, embedding_tone = f"{latency:.0f} ms", ""
+    else:
+        embedding_value, embedding_tone = "cached", ""
+
+    if approval == "approved":
+        verified = bool(getattr(verification, "verified", False))
+        gate_value = "approved + verified" if verified else "approved (unverified)"
+        gate_tone = "" if verified else "warn"
+    elif approval == "rejected":
+        gate_value, gate_tone = "rejected", "warn"
     elif status == "AWAITING_HUMAN_APPROVAL":
-        approval_value, approval_tone = "waiting for operator", "warn"
+        gate_value, gate_tone = "waiting for operator", "warn"
     else:
-        approval_value, approval_tone = "not reached", "off"
+        gate_value, gate_tone = "not reached", "off"
 
-    decision_value, decision_tone = DECISION_TRACE_VALUE.get(decision, (decision.lower(), "off"))
-
-    if reached_stock and best:
-        stock_detail = f"{order.get('quantity')} requested · {best['stock']} in stock"
-        stock_value = "hold" if status == "ON_HOLD" else "pass"
-        stock_tone = "warn" if status == "ON_HOLD" else ""
-    else:
-        stock_detail = "Not reached — the engine stopped before the stock check"
-        stock_value, stock_tone = "skipped", "off"
-
-    return [
+    rows = [
+        ("Request captured", f'"{prepared.get("request", "")}"', "received", ""),
         (
-            "Request captured",
-            f'"{order.get("request", "")}" · quantity {order.get("quantity")}',
-            "received",
+            "Language + extraction",
+            f'{prepared.get("language_label")} · {extract_detail}',
+            f"{len(lines)} lines",
             "",
         ),
         (
-            f"Embedding · {SIE_MODEL}",
-            f"Dense embedding, cosine similarity over {len(CATALOGUE)} catalogue SKUs "
-            "(matcher.match_product)",
-            "scored",
-            "",
+            f"Embedding · {sie.get('model') or SIE_MODEL}",
+            f"Cosine similarity over {sku_count()} catalogue SKUs",
+            embedding_value,
+            embedding_tone,
         ),
-        (
-            "Best candidate",
-            f"{best['name']} · similarity {best['confidence']:.3f}"
-            if best
-            else "No candidate returned",
-            decision_value,
-            decision_tone,
-        ),
-        (
-            "Matcher decision",
-            f"{decision} — MATCH ≥ {MATCH_THRESHOLD:.2f} · CONFIRM ≥ {CONFIRM_THRESHOLD:.2f}",
-            f"{confidence:.3f}" if confidence is not None else "—",
-            decision_tone,
-        ),
-        ("Stock check", stock_detail, stock_value, stock_tone),
+        ("Line decisions", decisions, decision_value, decision_tone),
+        ("Business rules", rules_detail, rules_value, rules_tone),
         (
             "Operator gate",
-            "process_order() stops at AWAITING_HUMAN_APPROVAL until a person decides",
-            approval_value,
-            approval_tone,
+            "core.approval.commit refuses anything that is not AWAITING_APPROVAL",
+            gate_value,
+            gate_tone,
         ),
     ]
 
+    if approval == "approved":
+        stock = getattr(verification, "stock_after", {}) or {}
+        stock_text = ", ".join(f"{sku}: {qty}" for sku, qty in stock.items()) or "no stock moved"
+        rows.append(
+            (
+                "Execution verified",
+                f"Stock re-read from SQLite after commit · {stock_text}",
+                "verified" if getattr(verification, "verified", False) else "failed",
+                "" if getattr(verification, "verified", False) else "warn",
+            )
+        )
+
+    return rows
+
 
 def render_insight() -> None:
-    result = st.session_state.get("result")
+    prepared = st.session_state.get("prepared")
     approval = st.session_state.get("approval")
+    verification = st.session_state.get("verification")
 
     with st.container(key="card_insight"):
         st.markdown(
             '<div class="vm-eyebrow">Decision insight</div>'
             '<div class="vm-ptitle">How this order was decided</div>'
-            '<div class="vm-pnote">The engine trace, and the order returned by '
-            "order_engine.process_order() with the matcher's decision and top candidates.</div>",
+            '<div class="vm-pnote">Trace of the real pipeline: extraction, SIE retrieval, '
+            "decision rules, business rules, the operator gate and the verified commit.</div>",
             unsafe_allow_html=True,
         )
 
-        if not result:
+        if not prepared:
             st.markdown(
                 '<div class="vm-empty sm"><div class="t">No decision to inspect yet</div>'
                 '<div class="d">Process an order and its trace and JSON appear here.</div></div>',
@@ -1125,32 +1361,52 @@ def render_insight() -> None:
                     f'<div><div class="l">{esc(label)}</div><div class="d">{esc(detail)}</div></div>'
                     f'<div class="v {tone}">{esc(value)}</div></div>'
                     for index, (label, detail, value, tone) in enumerate(
-                        _trace_rows(result, approval), start=1
+                        _trace_rows(prepared, approval), start=1
                     )
                 )
                 st.markdown(f'<div class="vm-trace">{body}</div>', unsafe_allow_html=True)
 
         with json_col:
             with st.expander("Order JSON", expanded=True):
-                order = result["order"]
-                if approval == "approved":
-                    effective_status = "APPROVED_BY_OPERATOR"
-                elif approval == "rejected":
-                    effective_status = "REJECTED_BY_OPERATOR"
-                else:
-                    effective_status = order.get("status")
                 payload = {
-                    "order": {**order, "status": effective_status},
-                    "matcher": {
-                        "model": SIE_MODEL,
-                        "decision": result["decision"],
-                        "confidence": result["confidence"],
-                        "top_matches": [
-                            {"id": m["id"], "name": m["name"], "confidence": m["confidence"]}
-                            for m in result["top"]
+                    "order": {
+                        "id": prepared.get("db_order_id"),
+                        "request": prepared.get("request"),
+                        "language": prepared.get("language"),
+                        "status": prepared.get("status"),
+                        "db_status": prepared.get("db_status"),
+                        "total_paise": prepared.get("total_paise"),
+                        "customer": prepared.get("customer"),
+                        "items": [
+                            {
+                                "product_id": line.get("product_id"),
+                                "product": line.get("product"),
+                                "quantity": line.get("quantity"),
+                                "unit_price": line.get("unit_price"),
+                                "line_total_paise": line.get("line_total_paise"),
+                                "match_label": line.get("label"),
+                                "match_score": line.get("score"),
+                                "qty_assumed": line.get("qty_assumed"),
+                            }
+                            for line in prepared.get("items") or []
                         ],
                     },
+                    "sie": prepared.get("sie"),
+                    "rules": prepared.get("rules"),
+                    "guard": prepared.get("guard"),
                     "operator_action": approval,
+                    "verification": (
+                        {
+                            "ok": getattr(verification, "ok", None),
+                            "verified": getattr(verification, "verified", None),
+                            "status": getattr(verification, "status", None),
+                            "stock_after": getattr(verification, "stock_after", None),
+                            "message": getattr(verification, "message", None),
+                        }
+                        if verification is not None
+                        else None
+                    ),
+                    "customer_reply": prepared.get("reply"),
                 }
                 st.code(json.dumps(payload, indent=2, ensure_ascii=False), language="json")
 
@@ -1186,7 +1442,7 @@ def view_dashboard() -> None:
 
     st.markdown(
         '<div class="vm-section"><span class="vm-section-t">Catalogue and activity</span>'
-        '<span class="vm-section-s">Real data from products.json and this session</span></div>',
+        '<span class="vm-section-s">Live stock from SQLite · orders stored, not session-only</span></div>',
         unsafe_allow_html=True,
     )
     cat_col, act_col = st.columns([1.5, 1], gap="large")
@@ -1198,19 +1454,21 @@ def view_dashboard() -> None:
                 f'<div class="vm-chead"><div><div class="vm-eyebrow">Product catalogue</div>'
                 f'<div class="vm-ptitle">{len(rows)} of {len(CATALOGUE)} SKUs</div></div>'
                 f'<span class="vm-pill grey">{total_stock()} units</span></div>'
-                '<div class="vm-pnote">Price per unit and stock as loaded from products.json.</div>',
+                '<div class="vm-pnote">Price per unit, and stock as it stands after every '
+                "approved order.</div>",
                 unsafe_allow_html=True,
             )
             render_catalogue_table(rows)
     with act_col:
         with st.container(key="card_activity"):
+            stats = kpi_counts()
             st.markdown(
                 '<div class="vm-chead"><div><div class="vm-eyebrow">Recent activity</div>'
-                f'<div class="vm-ptitle">{orders_processed()} this session</div></div></div>'
-                '<div class="vm-pnote">Every row is one engine run, including retries.</div>',
+                f'<div class="vm-ptitle">{stats["orders_total"]} orders stored</div></div></div>'
+                '<div class="vm-pnote">Every prepared order is saved — holds and retries too.</div>',
                 unsafe_allow_html=True,
             )
-            render_activity(st.session_state.get("log") or [])
+            render_activity(order_views(recent_orders(limit=5)))
 
     render_insight()
 
@@ -1234,42 +1492,708 @@ def view_catalogue() -> None:
     render_header(
         "Product catalogue",
         "Product catalogue",
-        f"{len(CATALOGUE)} SKUs loaded from products.json, with the price and stock the matcher "
-        "checks against.",
+        f"{sku_count()} SKUs with the price and live stock the matcher checks against. "
+        "Every stock change is written to an append-only ledger.",
         search=True,
     )
     render_kpis()
     st.markdown('<div style="height:16px"></div>', unsafe_allow_html=True)
     query = st.session_state.get("catalogue_query", "")
+    all_rows = catalogue_rows()
     rows = filtered_catalogue(query)
     with st.container(key="card_catalogue"):
         st.markdown(
             f'<div class="vm-chead"><div><div class="vm-eyebrow">Catalogue</div>'
-            f'<div class="vm-ptitle">{len(rows)} of {len(CATALOGUE)} SKUs</div></div>'
+            f'<div class="vm-ptitle">{len(rows)} of {sku_count()} SKUs</div></div>'
             f'<span class="vm-pill grey">{total_stock()} units</span></div>'
             '<div class="vm-pnote">Search by product word, brand or SKU code.</div>',
             unsafe_allow_html=True,
         )
         render_catalogue_table(rows)
 
+    st.markdown(
+        '<div class="vm-section"><span class="vm-section-t">Stock and pricing</span>'
+        '<span class="vm-section-s">Writes are audited and hit the same database the matcher reads</span></div>',
+        unsafe_allow_html=True,
+    )
+    options = {p["id"]: f"{p['id']} · {p['name']} · {p['stock']} in stock" for p in all_rows}
+    business = current_business()
+    stock_tab, price_tab, alias_tab = st.tabs(["Stock in / out", "Price and new SKU", "Local names"])
+
+    with stock_tab:
+        if not options:
+            st.markdown('<div class="vm-note small">Add a SKU first.</div>', unsafe_allow_html=True)
+        else:
+            with st.form("stock_movement_form", border=False, clear_on_submit=True):
+                sku = st.selectbox("Product", list(options), format_func=lambda k: options[k])
+                direction = st.radio(
+                    "Movement", ["Goods received", "Stock out"], horizontal=True
+                )
+                quantity = st.number_input(
+                    "Units", min_value=1, max_value=config.MAX_QUANTITY, step=1, value=1
+                )
+                out_reason = st.selectbox(
+                    "Reason for stock out",
+                    [key for key in inventory_service.REASONS if key != "restock"],
+                    format_func=lambda key: inventory_service.REASONS[key],
+                )
+                note = st.text_input("Note (optional)", placeholder="Supplier bill, damage note…")
+                recorded = st.form_submit_button("Record movement", type="primary")
+            if recorded:
+                try:
+                    if direction == "Goods received":
+                        result = inventory_service.restock(
+                            db(), business, sku, int(quantity), note=note or None
+                        )
+                        flash("ok small", f"Received {quantity} × {result['name']}. Stock is now {result['stock']}.")
+                    else:
+                        result = inventory_service.adjust(
+                            db(), business, sku, -int(quantity), reason=out_reason, note=note or None
+                        )
+                        flash("ok small", f"Removed {quantity} × {result['name']}. Stock is now {result['stock']}.")
+                    st.rerun()
+                except Exception as exc:  # noqa: BLE001
+                    st.markdown(
+                        f'<div class="vm-note bad small">{esc(exc)}</div>', unsafe_allow_html=True
+                    )
+
+    with price_tab:
+        price_col, new_col = st.columns([1, 1.25], gap="large")
+        with price_col:
+            if options:
+                with st.form("price_form", border=False):
+                    price_sku = st.selectbox(
+                        "Product", list(options), format_func=lambda k: options[k], key="price_sku"
+                    )
+                    current = next(p["price"] for p in all_rows if p["id"] == price_sku)
+                    price = st.number_input(
+                        "Price in ₹", min_value=1.0, step=1.0, value=float(current), format="%.2f"
+                    )
+                    saved = st.form_submit_button("Update price")
+                if saved:
+                    try:
+                        repositories.set_product_price(
+                            db(), business["id"], price_sku, int(round(price * 100))
+                        )
+                        flash("ok small", f"Price for {price_sku} set to ₹{price:,.2f}.")
+                        st.rerun()
+                    except Exception as exc:  # noqa: BLE001
+                        st.markdown(
+                            f'<div class="vm-note bad small">{esc(exc)}</div>', unsafe_allow_html=True
+                        )
+        with new_col:
+            with st.form("new_sku_form", border=False, clear_on_submit=True):
+                new_sku = st.text_input("New SKU code", placeholder="P011")
+                new_name = st.text_input("Product name", placeholder="Amul Butter 500g")
+                new_price = st.number_input("Price in ₹", min_value=1.0, step=1.0, value=100.0, format="%.2f")
+                new_stock = st.number_input("Opening stock", min_value=0, step=1, value=0)
+                new_pack = st.text_input("Pack size (optional)", placeholder="500g")
+                created = st.form_submit_button("Add SKU")
+            if created:
+                try:
+                    repositories.create_product(
+                        db(),
+                        business["id"],
+                        sku=new_sku.strip().upper(),
+                        name=new_name.strip(),
+                        price_minor=int(round(new_price * 100)),
+                        stock_qty=int(new_stock),
+                        pack_size=new_pack.strip() or None,
+                        unit=(new_pack.strip()[-2:].lower() if new_pack.strip() else None),
+                    )
+                    flash("ok small", f"Added {new_sku.strip().upper()} to the live catalogue.")
+                    st.rerun()
+                except Exception as exc:  # noqa: BLE001
+                    st.markdown(
+                        f'<div class="vm-note bad small">{esc(exc)}</div>', unsafe_allow_html=True
+                    )
+
+    with alias_tab:
+        if options:
+            with st.form("alias_form", border=False, clear_on_submit=True):
+                alias_sku = st.selectbox(
+                    "Product", list(options), format_func=lambda k: options[k], key="alias_sku"
+                )
+                alias_text = st.text_input("Local name", placeholder="vennai, makhan, நெய்…")
+                alias_lang = st.selectbox("Language", ["ta", "ta-en", "hi", "en"])
+                alias_saved = st.form_submit_button("Teach the desk")
+            if alias_saved:
+                try:
+                    repositories.save_alias(
+                        db(), business["id"], alias_sku, alias_text, language=alias_lang
+                    )
+                    flash(
+                        "ok small",
+                        f"'{alias_text.strip().lower()}' now points at {alias_sku}. "
+                        "It becomes decisive only when the message also carries a quantity, unit or another word.",
+                    )
+                    st.rerun()
+                except Exception as exc:  # noqa: BLE001
+                    st.markdown(
+                        f'<div class="vm-note bad small">{esc(exc)}</div>', unsafe_allow_html=True
+                    )
+        st.markdown(
+            '<div class="vm-pnote">Taught names are stored in SQLite and merged with the '
+            "hand-authored alias table on every match.</div>",
+            unsafe_allow_html=True,
+        )
+
+    movements = repositories.list_stock_movements(db(), business["id"], limit=15)
+    st.markdown(
+        '<div class="vm-section"><span class="vm-section-t">Stock ledger</span>'
+        '<span class="vm-section-s">Every change to stock, newest first</span></div>',
+        unsafe_allow_html=True,
+    )
+    with st.container(key="card_ledger"):
+        if movements:
+            body = "".join(
+                f"<tr><td class='muted'>{esc(row['created_at'][5:16].replace('T', ' '))}</td>"
+                f"<td class='sku'>{esc(row['sku'])}</td>"
+                f"<td>{esc(row['name'])}</td>"
+                f"<td class='r'>{row['delta']:+d}</td>"
+                f"<td class='r mono'>{row['balance_after']}</td>"
+                f"<td class='muted'>{esc(row['reason'])}</td>"
+                f"<td class='muted'>{esc(row['note'] or '—')}</td></tr>"
+                for row in movements
+            )
+            st.markdown(
+                f"<table class='vm-table'><thead><tr><th>Time</th><th>SKU</th><th>Product</th>"
+                f"<th class='r'>Change</th><th class='r'>Balance</th><th>Reason</th>"
+                f"<th>Note</th></tr></thead><tbody>{body}</tbody></table>",
+                unsafe_allow_html=True,
+            )
+        else:
+            st.markdown(
+                '<div class="vm-empty sm"><div class="t">No stock movements yet</div>'
+                '<div class="d">Receive stock or approve an order and the ledger starts here.</div></div>',
+                unsafe_allow_html=True,
+            )
+
+
+def orders_csv(orders: list[dict]) -> str:
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(
+        ["order_id", "created_at", "status", "customer", "total_rupees", "message", "lines"]
+    )
+    names = customer_names()
+    for order in orders:
+        writer.writerow(
+            [
+                order["id"],
+                order["created_at"],
+                order["status"],
+                names.get(int(order["customer_id"]), "Walk-in") if order.get("customer_id") else "Walk-in",
+                round((order["total_minor"] or 0) / 100, 2),
+                order["raw_message"],
+                len(order.get("items") or []),
+            ]
+        )
+    return buffer.getvalue()
+
+
+def render_order_ops(orders: list[dict], business: dict) -> None:
+    if not orders:
+        st.markdown(
+            '<div class="vm-empty sm"><div class="t">No orders match that filter</div>'
+            '<div class="d">Clear the search or choose another status.</div></div>',
+            unsafe_allow_html=True,
+        )
+        return
+
+    names = customer_names()
+    product_names = {p["row_id"]: p["name"] for p in catalogue_rows()}
+    for order in orders[:25]:
+        label, tone = status_badge(to_legacy(order["status"]))
+        customer = names.get(int(order["customer_id"]), "Walk-in") if order.get("customer_id") else "Walk-in"
+        total = inr(order["total_minor"] / 100) if order.get("total_minor") is not None else "—"
+        title = (
+            f"#{order['id']} · {order['created_at'][:16].replace('T', ' ')} · "
+            f"{label} · {total}"
+        )
+        with st.expander(title):
+            lines = order.get("items") or []
+            body = "".join(
+                f"<tr><td>{esc(product_names.get(int(item['product_id']), item['raw_name']) if item.get('product_id') else item['raw_name'])}"
+                f"<div class='vm-act-m'>{esc(item['raw_name'])}</div></td>"
+                f"<td class='r'>{int(item['requested_qty'] or 0)}</td>"
+                f"<td class='r'>{item['approved_qty'] if item['approved_qty'] is not None else '—'}</td>"
+                f"<td class='r mono'>{inr((item['unit_price_minor'] or 0) / 100) if item['unit_price_minor'] is not None else '—'}</td>"
+                f"<td class='r mono'>{inr((item['line_total_minor'] or 0) / 100) if item['line_total_minor'] is not None else '—'}</td></tr>"
+                for item in lines
+            )
+            st.markdown(
+                f"<table class='vm-table'><thead><tr><th>Product</th><th class='r'>Asked</th>"
+                f"<th class='r'>Approved</th><th class='r'>Rate</th><th class='r'>Line</th></tr></thead>"
+                f"<tbody>{body}</tbody></table>",
+                unsafe_allow_html=True,
+            )
+            st.markdown(
+                f'<div class="vm-pnote">Customer: <b>{esc(customer)}</b> · Message: '
+                f'"{esc(order["raw_message"])}" · {esc(order.get("hold_reason") or "no hold reason")}</div>',
+                unsafe_allow_html=True,
+            )
+
+            action_col, cancel_col = st.columns([1, 1.2], gap="large")
+            with action_col:
+                if order["status"] == "COMPLETED":
+                    st.download_button(
+                        "Download bill",
+                        data=invoice_html(db(), order, business, customer),
+                        file_name=f"bill-order-{order['id']}.html",
+                        mime="text/html",
+                        key=f"bill_{order['id']}",
+                        width="stretch",
+                    )
+                else:
+                    st.markdown(
+                        '<div class="vm-pnote">A bill is available once the order is completed.</div>',
+                        unsafe_allow_html=True,
+                    )
+            with cancel_col:
+                if order["status"] == "COMPLETED":
+                    with st.form(f"cancel_form_{order['id']}", border=False):
+                        note = st.text_input(
+                            "Cancellation reason", key=f"cancel_note_{order['id']}"
+                        )
+                        confirmed = st.checkbox(
+                            "Return this stock and mark the order cancelled",
+                            key=f"cancel_ok_{order['id']}",
+                        )
+                        cancelled = st.form_submit_button("Cancel order")
+                    if cancelled:
+                        if not confirmed:
+                            st.markdown(
+                                '<div class="vm-note warn small">Tick the confirmation box first.</div>',
+                                unsafe_allow_html=True,
+                            )
+                        else:
+                            try:
+                                verification = approval_service.cancel(
+                                    db(), order["id"], note=note or None
+                                )
+                                flash(
+                                    "ok small" if verification.verified else "bad small",
+                                    f"{verification.message} Stock now — "
+                                    + (
+                                        ", ".join(
+                                            f"{sku}: {qty}"
+                                            for sku, qty in verification.stock_after.items()
+                                        )
+                                        or "unchanged"
+                                    ),
+                                )
+                                st.rerun()
+                            except Exception as exc:  # noqa: BLE001
+                                st.markdown(
+                                    f'<div class="vm-note bad small">{esc(exc)}</div>',
+                                    unsafe_allow_html=True,
+                                )
+
 
 def view_history() -> None:
+    stats = kpi_counts()
+    business = current_business()
     render_header(
         "Order history",
         "Order history",
-        "Everything processed in this browser session, newest first. Nothing is stored beyond it.",
+        "Every order stored in the local database, newest first, including holds, rejects and "
+        "cancellations. A completed order can be cancelled and its stock returned.",
     )
     render_kpis()
     st.markdown('<div style="height:16px"></div>', unsafe_allow_html=True)
+
+    orders = repositories.list_orders(db(), business["id"], limit=100)
     with st.container(key="card_catalogue"):
         st.markdown(
-            '<div class="vm-chead"><div><div class="vm-eyebrow">Session log</div>'
-            f'<div class="vm-ptitle">{orders_processed()} engine runs</div></div>'
-            f'<span class="vm-pill amber">{pending_approvals()} pending</span></div>'
-            '<div class="vm-pnote">Status reflects the operator decision where one was made.</div>',
+            '<div class="vm-chead"><div><div class="vm-eyebrow">Stored orders</div>'
+            f'<div class="vm-ptitle">{stats["orders_total"]} orders</div></div>'
+            f'<span class="vm-pill amber">{stats["pending"]} pending</span></div>'
+            '<div class="vm-pnote">Status is the stored state, not a session copy. Filter and '
+            "export the same rows you see.</div>",
             unsafe_allow_html=True,
         )
-        render_history(st.session_state.get("log") or [])
+        filter_col, search_col = st.columns([1, 1.6], gap="large")
+        with filter_col:
+            status_filter = st.selectbox(
+                "Status",
+                [
+                    "All",
+                    "AWAITING_HUMAN_APPROVAL",
+                    "ON_HOLD",
+                    "NEEDS_CLARIFICATION",
+                    "COMPLETED",
+                    "REJECTED",
+                    "CANCELLED",
+                ],
+                key="history_status",
+                format_func=lambda s: s.replace("_", " ").title(),
+            )
+        with search_col:
+            search = st.text_input(
+                "Search message", key="history_search", placeholder="Product, customer words…"
+            )
+
+        filtered = [
+            order
+            for order in orders
+            if (status_filter == "All" or to_legacy(order["status"]) == status_filter)
+            and (not search.strip() or search.strip().lower() in (order["raw_message"] or "").lower())
+        ]
+        st.download_button(
+            "Download these orders as CSV",
+            data=orders_csv(filtered),
+            file_name="vyapaarmate-orders.csv",
+            mime="text/csv",
+            key="orders_csv",
+            width="stretch",
+        )
+        render_history(order_views(filtered))
+
+    st.markdown(
+        '<div class="vm-section"><span class="vm-section-t">Order actions</span>'
+        '<span class="vm-section-s">Bills and stock-returning cancellations</span></div>',
+        unsafe_allow_html=True,
+    )
+    render_order_ops(filtered, business)
+
+
+def view_customers() -> None:
+    render_header(
+        "Customers",
+        "Customers and credit",
+        "Demo customer records with credit limits and customer-specific prices, plus the "
+        "payments ledger that moves the outstanding balance.",
+    )
+    render_kpis()
+    st.markdown('<div style="height:16px"></div>', unsafe_allow_html=True)
+
+    customers = list_customers(db())
+    if not customers:
+        st.markdown(
+            '<div class="vm-empty"><div class="t">No customers seeded</div>'
+            '<div class="d">Run the app once to seed the demo business.</div></div>',
+            unsafe_allow_html=True,
+        )
+        return
+
+    body = ""
+    for customer in customers:
+        prices = customer["prices_paise"]
+        price_text = ", ".join(f"{sku}: ₹{value / 100:,.0f}" for sku, value in prices.items()) or "catalogue"
+        limit = customer["credit_limit_paise"]
+        available = max(0, limit - customer["unpaid_paise"])
+        body += (
+            f"<tr><td class='sku'>{esc(customer['key'])}</td>"
+            f"<td>{esc(customer['name'])}</td>"
+            f"<td class='muted'>{esc(customer['language'])}</td>"
+            f"<td class='r'>{'cash only' if limit <= 0 else inr(limit / 100)}</td>"
+            f"<td class='r'>{inr(customer['unpaid_paise'] / 100)}</td>"
+            f"<td class='r muted'>{'—' if limit <= 0 else inr(available / 100)}</td>"
+            f"<td class='r muted'>{esc(price_text)}</td></tr>"
+        )
+    st.markdown(
+        f"""
+<table class="vm-table">
+  <thead><tr><th>Key</th><th>Customer</th><th>Language</th><th class="r">Credit limit</th>
+  <th class="r">Unpaid</th><th class="r">Available</th><th class="r">Special price</th></tr></thead>
+  <tbody>{body}</tbody>
+</table>
+<div class="vm-pnote">Demo fixtures · credit rules are enforced by deterministic code, not by the model.</div>
+""",
+        unsafe_allow_html=True,
+    )
+
+    st.markdown(
+        '<div class="vm-section"><span class="vm-section-t">Credit operations</span>'
+        '<span class="vm-section-s">A payment is a ledger row; outstanding never goes below zero</span></div>',
+        unsafe_allow_html=True,
+    )
+    payment_col, customer_col = st.columns([1, 1.2], gap="large")
+    with payment_col:
+        with st.container(key="card_payment"):
+            st.markdown(
+                '<div class="vm-eyebrow">Record payment</div>'
+                '<div class="vm-pnote">Applied to the outstanding balance immediately.</div>',
+                unsafe_allow_html=True,
+            )
+            keys = {c["key"]: f"{c['name']} · ₹{c['unpaid_paise'] / 100:,.0f} due" for c in customers}
+            with st.form("payment_form", border=False, clear_on_submit=True):
+                pay_key = st.selectbox("Customer", list(keys), format_func=lambda k: keys[k])
+                amount = st.number_input(
+                    "Amount in ₹", min_value=1.0, step=1.0, value=100.0, format="%.2f"
+                )
+                method = st.selectbox("Method", ["cash", "upi", "bank", "cheque"])
+                reference = st.text_input("Reference (optional)", placeholder="UPI ref, cheque no…")
+                paid = st.form_submit_button("Record payment", type="primary")
+            if paid:
+                try:
+                    result = repositories.record_payment(
+                        db(),
+                        current_business()["id"],
+                        pay_key,
+                        int(round(amount * 100)),
+                        method=method,
+                        reference=reference or None,
+                    )
+                    flash(
+                        "ok small",
+                        f"₹{result['amount_minor'] / 100:,.2f} received from {result['customer']}. "
+                        f"Outstanding is now ₹{result['balance_after_minor'] / 100:,.2f}.",
+                    )
+                    st.rerun()
+                except Exception as exc:  # noqa: BLE001
+                    st.markdown(
+                        f'<div class="vm-note bad small">{esc(exc)}</div>', unsafe_allow_html=True
+                    )
+
+        payments = repositories.list_payments(db(), current_business()["id"], limit=10)
+        if payments:
+            rows = "".join(
+                f"<tr><td class='muted'>{esc(row['created_at'][:10])}</td>"
+                f"<td>{esc(row['customer_name'])}</td>"
+                f"<td class='r mono'>{inr(row['amount_minor'] / 100)}</td>"
+                f"<td class='muted'>{esc(row['method'])}</td>"
+                f"<td class='r muted'>{inr(row['balance_after_minor'] / 100)}</td></tr>"
+                for row in payments
+            )
+            st.markdown(
+                f"<table class='vm-table'><thead><tr><th>Date</th><th>Customer</th>"
+                f"<th class='r'>Amount</th><th>Method</th><th class='r'>Balance after</th></tr></thead>"
+                f"<tbody>{rows}</tbody></table>",
+                unsafe_allow_html=True,
+            )
+
+    with customer_col:
+        with st.container(key="card_customer"):
+            st.markdown(
+                '<div class="vm-eyebrow">Add or update customer</div>'
+                '<div class="vm-pnote">Updating an existing key changes the name and credit limit; '
+                "the outstanding balance is untouched. A limit of 0 means cash only.</div>",
+                unsafe_allow_html=True,
+            )
+            with st.form("customer_form", border=False, clear_on_submit=True):
+                cust_key = st.text_input("Customer key", placeholder="C004")
+                cust_name = st.text_input("Name", placeholder="Meena Stores")
+                cust_lang = st.selectbox("Language", ["ta", "ta-en", "hi", "en"])
+                limit = st.number_input(
+                    "Credit limit in ₹", min_value=0.0, step=100.0, value=0.0, format="%.2f"
+                )
+                saved_customer = st.form_submit_button("Save customer")
+            if saved_customer:
+                try:
+                    repositories.save_customer(
+                        db(),
+                        current_business()["id"],
+                        key=cust_key,
+                        name=cust_name,
+                        language=cust_lang,
+                        credit_limit_minor=int(round(limit * 100)),
+                    )
+                    flash("ok small", f"Saved customer {cust_key.strip().upper()}.")
+                    st.rerun()
+                except Exception as exc:  # noqa: BLE001
+                    st.markdown(
+                        f'<div class="vm-note bad small">{esc(exc)}</div>', unsafe_allow_html=True
+                    )
+
+
+def view_reports() -> None:
+    business = current_business()
+    totals = repositories.completed_totals(db(), business["id"])
+    render_header(
+        "Reports",
+        "Sales and exposure",
+        "Completed-order revenue, units sold, stock value and customer credit, all read from "
+        "the same SQLite database the desk writes.",
+    )
+    render_kpis()
+    st.markdown('<div style="height:16px"></div>', unsafe_allow_html=True)
+
+    stats = repositories.kpis(db(), business["id"])
+    exposed = sum(int(row["unpaid_minor"]) for row in repositories.credit_exposure(db(), business["id"]))
+    cards = "".join(
+        [
+            kpi_card(ICON_BOX, "em", "Completed revenue", inr(totals["revenue_minor"] / 100), f"{totals['orders']} completed orders"),
+            kpi_card(ICON_STACK, "teal", "Units sold", str(totals["units"]), "approved quantities only"),
+            kpi_card(ICON_ORDER, "amber", "Stock value", inr(repositories.stock_value_minor(db(), business["id"]) / 100), "price × live stock"),
+            kpi_card(ICON_CLOCK, "rose", "Credit outstanding", inr(exposed / 100), f"{stats['on_hold']} orders on hold"),
+        ]
+    )
+    st.markdown(f'<div class="vm-kpis">{cards}</div>', unsafe_allow_html=True)
+    st.markdown('<div style="height:16px"></div>', unsafe_allow_html=True)
+
+    sales = repositories.sales_by_product(db(), business["id"])
+    left, right = st.columns([1.35, 1], gap="large")
+    with left:
+        with st.container(key="card_sales"):
+            st.markdown(
+                '<div class="vm-chead"><div><div class="vm-eyebrow">Sales by product</div>'
+                f'<div class="vm-ptitle">{len(sales)} SKUs sold</div></div></div>'
+                '<div class="vm-pnote">Completed orders only; a cancelled order is excluded.</div>',
+                unsafe_allow_html=True,
+            )
+            if sales:
+                rows = "".join(
+                    f"<tr><td class='sku'>{esc(row['sku'])}</td><td>{esc(row['name'])}</td>"
+                    f"<td class='r'>{int(row['units'] or 0)}</td>"
+                    f"<td class='r mono'>{inr((row['revenue_minor'] or 0) / 100)}</td></tr>"
+                    for row in sales
+                )
+                st.markdown(
+                    f"<table class='vm-table'><thead><tr><th>SKU</th><th>Product</th>"
+                    f"<th class='r'>Units</th><th class='r'>Revenue</th></tr></thead>"
+                    f"<tbody>{rows}</tbody></table>",
+                    unsafe_allow_html=True,
+                )
+                buffer = io.StringIO()
+                writer = csv.writer(buffer)
+                writer.writerow(["sku", "product", "units", "revenue_rupees"])
+                for row in sales:
+                    writer.writerow([row["sku"], row["name"], row["units"], round((row["revenue_minor"] or 0) / 100, 2)])
+                st.download_button(
+                    "Download sales CSV",
+                    data=buffer.getvalue(),
+                    file_name="vyapaarmate-sales.csv",
+                    mime="text/csv",
+                    key="sales_csv",
+                    width="stretch",
+                )
+            else:
+                st.markdown(
+                    '<div class="vm-empty sm"><div class="t">Nothing sold yet</div>'
+                    '<div class="d">Approve an order and its revenue appears here.</div></div>',
+                    unsafe_allow_html=True,
+                )
+    with right:
+        with st.container(key="card_activity"):
+            exposure = repositories.credit_exposure(db(), business["id"])
+            st.markdown(
+                '<div class="vm-eyebrow">Credit exposure</div>'
+                '<div class="vm-ptitle">Outstanding by customer</div>'
+                '<div class="vm-pnote">Unpaid balances the credit rule checks before every order.</div>',
+                unsafe_allow_html=True,
+            )
+            rows = "".join(
+                f"<div class='vm-act-row'><div><div class='vm-act-q'>{esc(row['name'])}</div>"
+                f"<div class='vm-act-m'>{esc(row['key'])} · limit {inr((row['credit_limit_minor'] or 0) / 100)}</div></div>"
+                f"<div class='vm-act-r'><span class='vm-act-amt'>{inr((row['unpaid_minor'] or 0) / 100)}</span></div></div>"
+                for row in exposure
+            )
+            st.markdown(f'<div class="vm-act">{rows}</div>', unsafe_allow_html=True)
+
+    st.markdown(
+        '<div class="vm-section"><span class="vm-section-t">Recent stock movements</span>'
+        '<span class="vm-section-s">Every ledger row, newest first</span></div>',
+        unsafe_allow_html=True,
+    )
+    movements = repositories.list_stock_movements(db(), business["id"], limit=20)
+    with st.container(key="card_ledger"):
+        if movements:
+            rows = "".join(
+                f"<tr><td class='muted'>{esc(row['created_at'][5:16].replace('T', ' '))}</td>"
+                f"<td class='sku'>{esc(row['sku'])}</td><td>{esc(row['name'])}</td>"
+                f"<td class='r'>{row['delta']:+d}</td><td class='r mono'>{row['balance_after']}</td>"
+                f"<td class='muted'>{esc(row['reason'])}</td></tr>"
+                for row in movements
+            )
+            st.markdown(
+                f"<table class='vm-table'><thead><tr><th>Time</th><th>SKU</th><th>Product</th>"
+                f"<th class='r'>Change</th><th class='r'>Balance</th><th>Reason</th></tr></thead>"
+                f"<tbody>{rows}</tbody></table>",
+                unsafe_allow_html=True,
+            )
+        else:
+            st.markdown(
+                '<div class="vm-empty sm"><div class="t">No stock movements yet</div>'
+                '<div class="d">Receive stock or approve an order to start the ledger.</div></div>',
+                unsafe_allow_html=True,
+            )
+
+
+def view_trust() -> None:
+    render_header(
+        "Trust & activity",
+        "Trust and activity",
+        "Guardrail outcomes, the append-only audit trail and every approval, read straight from "
+        "the local database.",
+    )
+    render_kpis()
+    st.markdown('<div style="height:16px"></div>', unsafe_allow_html=True)
+
+    audit_col, approval_col = st.columns([1.4, 1], gap="large")
+    with audit_col:
+        with st.container(key="card_catalogue"):
+            events = repositories.list_audit(db(), limit=25)
+            rows = "".join(
+                f"<tr><td class='muted'>{esc(event['created_at'][11:19])}</td>"
+                f"<td>{esc(event['action'])}</td>"
+                f"<td class='muted'>{esc(event['entity'] or '—')}</td>"
+                f"<td>{esc(event['actor'])}</td></tr>"
+                for event in events
+            )
+            st.markdown(
+                '<div class="vm-chead"><div><div class="vm-eyebrow">Audit trail</div>'
+                f'<div class="vm-ptitle">{len(events)} events</div></div></div>'
+                '<div class="vm-pnote">Append-only record of every prepare, approval and '
+                "rejection.</div>",
+                unsafe_allow_html=True,
+            )
+            if events:
+                st.markdown(
+                    f"<table class='vm-table'><thead><tr><th>Time</th><th>Action</th>"
+                    f"<th>Entity</th><th>Actor</th></tr></thead><tbody>{rows}</tbody></table>",
+                    unsafe_allow_html=True,
+                )
+            else:
+                st.markdown(
+                    '<div class="vm-empty sm"><div class="t">No audit events yet</div>'
+                    '<div class="d">Prepare an order and the trail starts here.</div></div>',
+                    unsafe_allow_html=True,
+                )
+
+    with approval_col:
+        with st.container(key="card_activity"):
+            approvals = repositories.list_approvals(db(), limit=10)
+            rows = "".join(
+                f"<div class='vm-act-row'><div><div class='vm-act-q'>Order #{row['order_id']} · "
+                f"{esc(row['decision'])}</div><div class='vm-act-m'>"
+                f"{esc(row['created_at'][11:19])} · {esc(row['actor'] or 'owner')}</div></div>"
+                f"<div class='vm-act-r'><span class='vm-pill {'green' if row['decision'] == 'approved' else 'red'}'>"
+                f"{esc(row['decision'])}</span></div></div>"
+                for row in approvals
+            )
+            st.markdown(
+                '<div class="vm-chead"><div><div class="vm-eyebrow">Approvals</div>'
+                f'<div class="vm-ptitle">{len(approvals)} decisions</div></div></div>'
+                '<div class="vm-pnote">Only these decisions can move stock.</div>',
+                unsafe_allow_html=True,
+            )
+            if approvals:
+                st.markdown(f'<div class="vm-act">{rows}</div>', unsafe_allow_html=True)
+            else:
+                st.markdown(
+                    '<div class="vm-empty sm"><div class="t">No approvals yet</div>'
+                    '<div class="d">Approve an order to commit stock.</div></div>',
+                    unsafe_allow_html=True,
+                )
+
+        st.markdown('<div style="height:14px"></div>', unsafe_allow_html=True)
+        with st.container(key="card_insight"):
+            speech = speech_status() if speech_status else None
+            ocr = ocr_status() if ocr_status else None
+            st.markdown(
+                '<div class="vm-eyebrow">Integrations</div>'
+                '<div class="vm-ptitle">What is real today</div>'
+                f'<div class="vm-note small"><b>SIE:</b> {esc(SIE_MODEL or "unavailable")} — real '
+                "retrieval, latency recorded per call.<br>"
+                f'<b>Speech:</b> {"available" if speech and speech.available else "blocked"} — '
+                f'{esc(speech.reason if speech else "unavailable")}<br>'
+                f'<b>OCR:</b> {"available" if ocr and ocr.available else "blocked"} — '
+                f'{esc(ocr.reason if ocr else "unavailable")}<br>'
+                "<b>WhatsApp:</b> not connected — replies are drafts to copy.</div>",
+                unsafe_allow_html=True,
+            )
 
 
 # --------------------------------------------------------------------------- page
@@ -1280,6 +2204,7 @@ def main() -> None:
     st.markdown(CSS, unsafe_allow_html=True)
 
     page = render_sidebar()
+    render_flash()
 
     if page == "Dashboard":
         view_dashboard()
@@ -1287,13 +2212,19 @@ def main() -> None:
         view_new_order()
     elif page == "Product catalogue":
         view_catalogue()
-    else:
+    elif page == "Customers":
+        view_customers()
+    elif page == "Order history":
         view_history()
+    elif page == "Reports":
+        view_reports()
+    else:
+        view_trust()
 
     st.markdown(
         f'<div class="vm-foot"><span>VyapaarMate · Infer-a-Thon 2026 · Superlinked SIE</span>'
         f'<span>Matcher: {esc(SIE_MODEL or "unavailable")} · '
-        "Engine: order_engine.process_order</span></div>",
+        "Engine: order_engine.prepare_order · Approve: core.approval.commit</span></div>",
         unsafe_allow_html=True,
     )
 

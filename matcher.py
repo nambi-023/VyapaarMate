@@ -1,102 +1,77 @@
+"""SIE product matcher.
+
+Thin adapter kept for backwards compatibility: `match_product(text)` returns
+`(DECISION, ranked)` exactly as before, and `MODEL` / `client` remain available.
+The work now lives in `services.sie_client` (cache, retry, latency, fallback),
+`services.matching` (retrieval + evidence + the four decision rules) and
+`services.aliases` (local names).
+
+DECISION is MATCH / CONFIRM / CLARIFY, mapped from the richer labels
+match / needs_confirmation / abstain.
+"""
+
+from __future__ import annotations
 
 import json
-import os
-import numpy as np
-from dotenv import load_dotenv
-from sie_sdk import SIEClient
+from pathlib import Path
 
-load_dotenv()
+import config
+from services.aliases import load_aliases
+from services.matching import Candidate, candidates, decide
+from services.sie_client import default_embedder
 
-client = SIEClient(
-    api_key=os.environ["SIE_API_KEY"],
-    base_url="https://api.superlinked.com",
-)
+MODEL = config.SIE_MODEL
+BASE_URL = config.SIE_BASE_URL
 
-MODEL = "BAAI/bge-m3"
+embedder = default_embedder()
+aliases = load_aliases()
 
-
-def embed(text):
-    result = client.encode(MODEL, {"text": text})
-    return np.array(result["dense"], dtype=np.float32)
-
-
-def cosine_similarity(a, b):
-    denominator = np.linalg.norm(a) * np.linalg.norm(b)
-
-    if denominator == 0:
-        return 0.0
-
-    return float(np.dot(a, b) / denominator)
-
-
-with open("products.json", "r") as file:
+with open(Path(config.CATALOGUE_PATH), "r", encoding="utf-8") as file:
     products = json.load(file)
 
-print("Generating product embeddings using Superlinked SIE...")
+# Kept for compatibility with callers/tests that inspect the underlying SDK client.
+client = embedder.client
 
-for product in products:
-    product["embedding"] = embed(product["name"])
+LABEL_TO_DECISION = {
+    "match": "MATCH",
+    "needs_confirmation": "CONFIRM",
+    "abstain": "CLARIFY",
+}
 
-print(f"Successfully embedded {len(products)} products.")
 
-
-def match_product(query):
-    query_embedding = embed(query)
-    results = []
-
-    for product in products:
-        score = cosine_similarity(
-            query_embedding,
-            product["embedding"]
-        )
-
-        results.append({
-            "id": product["id"],
-            "name": product["name"],
-            "price": product["price"],
-            "stock": product["stock"],
-            "confidence": round(score, 4)
-        })
-
-    results.sort(
-        key=lambda item: item["confidence"],
-        reverse=True
+def ranked_matches(text: str, top_k: int | None = None) -> list[Candidate]:
+    return candidates(
+        text,
+        products,
+        embedder=embedder,
+        aliases=aliases,
+        top_k=top_k or len(products),
+        # the whole message is the context: a bare local name stays ambiguous
+        context=text,
     )
 
-    best = results[0]
 
-    if best["confidence"] >= 0.70:
-        decision = "MATCH"
-    elif best["confidence"] >= 0.50:
-        decision = "CONFIRM"
-    else:
-        decision = "CLARIFY"
-
-    return decision, results
+def match_product(text: str) -> tuple[str, list[dict]]:
+    ranked = ranked_matches(text)
+    decision = decide(ranked)
+    payload = [
+        {
+            "id": candidate.product_id,
+            "name": candidate.name,
+            "price": candidate.price,
+            "stock": candidate.stock,
+            "confidence": candidate.score,
+            "evidence": candidate.evidence,
+        }
+        for candidate in ranked
+    ]
+    return LABEL_TO_DECISION.get(decision.label, "CLARIFY"), payload
 
 
 if __name__ == "__main__":
     query = input("\nEnter customer product request: ")
-
     decision, matches = match_product(query)
-
     print("\nAgent decision:", decision)
     print("\nTop matches:")
-
     for item in matches[:3]:
-        print(
-            f'{item["name"]} | '
-            f'Similarity: {item["confidence"]} | '
-            f'Stock: {item["stock"]}'
-        )
-
-    if decision == "MATCH":
-        print("\nProduct identified successfully.")
-
-    elif decision == "CONFIRM":
-        print("\nPlease confirm: Did you mean",
-              matches[0]["name"] + "?")
-
-    else:
-        print("\nCould not identify the product.")
-        print("Please provide more details.")
+        print(f'{item["name"]} | Similarity: {item["confidence"]} | Stock: {item["stock"]}')

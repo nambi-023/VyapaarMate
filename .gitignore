@@ -5,3 +5,10 @@ __pycache__/
 .agents/
 .freebuff/
 .streamlit/secrets.toml
+
+# Local state (regenerated at runtime)
+data/vyapaarmate.db
+data/vyapaarmate.db-wal
+data/vyapaarmate.db-shm
+data/embeddings.json
+benchmarks/reports/
