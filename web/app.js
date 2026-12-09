@@ -374,6 +374,13 @@ function showAuth(mode = "login") {
   state.me = null;
   appEl.hidden = true;
   authEl.hidden = false;
+  $(".auth-card")?.classList.remove("auth-leaving");
+  const splash = $("#splash-overlay");
+  if (splash) {
+    splash.hidden = true;
+    splash.classList.remove("on", "out");
+    $(".splash-stage", splash)?.classList.remove("zap");
+  }
   syncAuthMode({ setup_required: mode === "setup" });
   document.title = mode === "setup" ? "VyapaarMate — setup" : "VyapaarMate — sign in";
   $("#auth-form input[name=email]").focus();
@@ -412,11 +419,18 @@ async function submitAuth(event) {
       session = await api("/auth/login", { method: "POST", body: payload, csrf: false });
     }
     state.me = session;
-    showApp();
-    await loadData();
-    renderAll();
+    if (reducedMotion()) {
+      showApp();
+      await loadData();
+      renderAll();
+      go("home", { focus: false });
+    } else {
+      await enterAppWithSplash();
+    }
     window.dispatchEvent(new Event("online"));
   } catch (err) {
+    // A late failure must not leave a blank screen behind the splash.
+    if (authEl.hidden && state.me) showAuth("login");
     errorEl.textContent = err.status === 0 ? "No connection to the server." : err.message;
     errorEl.hidden = false;
   } finally {
@@ -587,6 +601,83 @@ function revealHome() {
   $$("#home-stats strong[data-count]").forEach((el) => {
     countUp(el, Number(el.dataset.count) || 0, el.dataset.money === "1");
   });
+}
+
+/* ------------------------------------------------------- sign-in handoff */
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Phase 1: the login card leaves. Phases 2-4: typewriter, bar, zap.
+// Phase 5: the dashboard fades in while its parts stagger into place.
+async function enterAppWithSplash() {
+  const card = $(".auth-card");
+  card?.classList.add("auth-leaving");
+  await wait(200);
+  authEl.hidden = true;
+  card?.classList.remove("auth-leaving");
+
+  const overlay = $("#splash-overlay");
+  const stage = $(".splash-stage", overlay);
+  const word = $("#splash-type");
+  const fill = $(".loading-bar .fill", overlay);
+  word.textContent = "";
+  fill.style.transform = "scaleX(0)";
+  stage.classList.remove("zap");
+  overlay.classList.remove("out");
+  overlay.hidden = false;
+  void overlay.offsetWidth; // paint the empty state before fading in
+  overlay.classList.add("on");
+
+  // Fetch and paint behind the splash, not after it.
+  const loading = (async () => {
+    try {
+      await loadData();
+      state.homeAnimated = true; // the dashboard entrance replaces the reveal
+      showApp();
+      renderAll();
+      go("home", { focus: false });
+    } catch (err) {
+      toast(err.message);
+      showApp();
+      go("home", { focus: false });
+    }
+  })();
+
+  for (const letter of "VyapaarMate") {
+    word.textContent += letter;
+    await wait(65);
+  }
+  await wait(80);
+
+  fill.style.transform = "scaleX(1)";
+  await wait(330);
+
+  stage.classList.add("zap");
+  await Promise.all([loading, wait(160)]);
+
+  overlay.classList.add("out");
+  runDashboardEntrance();
+  await wait(260);
+
+  overlay.hidden = true;
+  overlay.classList.remove("on", "out");
+  stage.classList.remove("zap");
+  word.textContent = "";
+  fill.style.transform = "scaleX(0)";
+  $("#main").focus({ preventScroll: true });
+}
+
+function runDashboardEntrance() {
+  if (reducedMotion()) return;
+  const app = $("#app");
+  app.classList.add("dash-enter");
+  const items = $$(".view:not([hidden]) .card, .view:not([hidden]) .stat");
+  items.forEach((el, index) => {
+    el.style.animationDelay = `${90 + index * 70}ms`;
+  });
+  setTimeout(() => {
+    app.classList.remove("dash-enter");
+    items.forEach((el) => { el.style.animationDelay = ""; });
+  }, 900 + items.length * 70);
 }
 
 function go(view, { focus = true } = {}) {

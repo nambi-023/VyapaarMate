@@ -17,7 +17,7 @@ suppliers, ageing, period BI) are not in this document and are still open.
 | Delivery status and history | `application/delivery.py` | `PENDING → DISPATCHED → DELIVERED | FAILED`, retry from `FAILED`, cancel; every change writes a `delivery_events` row |
 | COD handling | `application/delivery.py` | Expected and collected amounts are recorded; collected cannot exceed expected, and no payment row or balance change is created |
 | API | `api/routes.py` | Six new routes, all session + CSRF + `Idempotency-Key` on writes |
-| PWA | `web/app.js`, `web/index.html` | Live Delivery screen, dispatch sheet, POD/COD sheet, return sheet with condition, refund and swap fields; shell cache `vm-shell-v16` |
+| PWA | `web/app.js`, `web/index.html` | Live Delivery screen, dispatch sheet, POD/COD sheet, return sheet with condition, refund and swap fields; shell cache `vm-shell-v17` |
 | Permissions | `auth/permissions.py` | New `returns.write` and `delivery.write`; owner/manager all, operator/warehouse both, salesperson returns only, delivery role `delivery.write` + `orders.read`, accountant neither |
 
 ## Database migrations

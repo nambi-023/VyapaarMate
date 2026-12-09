@@ -361,6 +361,7 @@ a.btn { text-decoration: none; }
    ========================================================================== */
 :root {
   --ease-out: cubic-bezier(0.25, 1, 0.5, 1);
+  --ease-smooth: cubic-bezier(0.25, 1, 0.5, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --shadow: 0 4px 20px -2px rgba(20, 32, 28, .05), 0 2px 8px -1px rgba(20, 32, 28, .02);
   --shadow-soft: 0 4px 20px -2px rgba(20, 32, 28, .05), 0 2px 8px -1px rgba(20, 32, 28, .02);
@@ -517,5 +518,64 @@ label.field input:focus, label.field select:focus, label.field textarea:focus {
 dialog[open] { animation: vm-sheet-in .32s var(--ease-out); }
 @keyframes vm-sheet-in {
   from { transform: translate3d(0, 18px, 0); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
+/* ============================================================================
+   Sign-in handoff: exit card, typewriter splash, bar, zap, dashboard stagger.
+   The splash is decoration only (aria-hidden); it never holds the session.
+   ========================================================================== */
+#splash-overlay {
+  position: fixed; inset: 0; z-index: 80;
+  display: grid; place-items: center; padding: 24px;
+  background: radial-gradient(120% 90% at 50% 0%, #eef6f0 0%, var(--bg) 62%);
+  opacity: 0;
+  transition: opacity .25s var(--ease-smooth);
+}
+#splash-overlay.on { opacity: 1; }
+#splash-overlay.out { opacity: 0; transition: opacity .25s ease-in; }
+.splash-stage { display: grid; justify-items: center; gap: 18px; }
+.splash-stage.zap {
+  transform: scale(1.05); opacity: 0;
+  transition: transform .15s ease-in, opacity .15s ease-in;
+}
+.splash-word {
+  display: flex; align-items: baseline; margin: 0;
+  font-family: var(--display); font-weight: 600;
+  font-size: clamp(2rem, 7vw, 3.4rem); line-height: 1.1;
+  letter-spacing: -.03em; color: var(--ink);
+}
+.splash-cursor {
+  margin-left: 2px; color: var(--green); font-weight: 400;
+  animation: vm-blink 1s steps(1, end) infinite;
+}
+@keyframes vm-blink { 50% { opacity: 0; } }
+.loading-bar {
+  width: min(240px, 60vw); height: 3px; border-radius: 999px;
+  background: rgba(20, 32, 28, .12); overflow: hidden;
+}
+.loading-bar .fill {
+  width: 100%; height: 100%; background: var(--green);
+  border-radius: inherit; transform: scaleX(0); transform-origin: left center;
+  transition: transform .3s var(--ease-smooth);
+}
+
+.auth-card.auth-leaving {
+  opacity: 0; transform: scale(.98);
+  transition: opacity .2s var(--ease-smooth), transform .2s var(--ease-smooth);
+}
+
+/* Dashboard entrance after the splash. delays come from JS. */
+.app.dash-enter .sidebar { animation: vm-side-in .55s var(--ease-smooth) backwards; }
+.app.dash-enter .view:not([hidden]) .card,
+.app.dash-enter .view:not([hidden]) .stat {
+  animation: vm-card-up .5s var(--ease-smooth) backwards;
+}
+@keyframes vm-side-in {
+  from { transform: translateX(-18px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes vm-card-up {
+  from { transform: translateY(20px); opacity: 0; }
   to { transform: none; opacity: 1; }
 }

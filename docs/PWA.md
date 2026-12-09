@@ -77,7 +77,7 @@ Defects found in this walkthrough, all fixed before this record:
 ## M8 W1 addition: Delivery and returns
 
 The Delivery screen is live (it was an honest placeholder before). The shell cache
-is now `vm-shell-v16`. On a completed order the sheet offers **Dispatch** and
+is now `vm-shell-v17`. On a completed order the sheet offers **Dispatch** and
 **Record return**.
 
 Checked on a throwaway database (`VM_DB_PATH=/tmp/vm_w1.db`, API on 8604) at one
@@ -139,4 +139,26 @@ JavaScript, so the app keeps its no-framework, no-build rule (decision D25).
 * All repeated motion uses `transform` and `opacity` only. The existing
   `prefers-reduced-motion` rule still turns every animation off.
 
-Shell cache: `vm-shell-v16`.
+Shell cache: `vm-shell-v17`.
+
+## Sign-in splash (9 December 2026)
+
+A successful sign-in now runs one short handoff sequence. It is decorative only
+and never holds the session or the data.
+
+1. The login card fades to `opacity: 0` and `scale(.98)` over 0.2s, then hides.
+2. The full-screen overlay fades in. JavaScript types "VyapaarMate" one letter
+   at a time (65ms) and a CSS cursor blinks next to it.
+3. The 3px loading bar fills with `scaleX(0)` → `scaleX(1)` on
+   `transform-origin: left`. The bar is 300ms with `--ease-smooth`.
+4. At full width the stage gets a `zap` class: `scale(1.05)` and opacity 0 in
+   150ms with `ease-in`.
+5. The overlay fades out. The sidebar slides in from the left and the dashboard
+   cards rise 20px, staggered by 70ms.
+
+The API calls run while the text types, so the dashboard is painted before the
+splash clears. If the user asks for reduced motion, the whole sequence is skipped
+and the dashboard appears at once. `enterAppWithSplash()` uses `async/await` over
+a small `wait(ms)` promise so the order is easy to read.
+
+Shell cache: `vm-shell-v17`.
