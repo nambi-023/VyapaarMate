@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b6b4f">
+  <meta name="description" content="VyapaarMate order desk for a kirana shop.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="VyapaarMate">
+  <title>VyapaarMate</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-192.png" sizes="192x192">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to main content</a>
+
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></symbol>
+  <symbol id="i-ask" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H4l2-4a8 8 0 1 1 15-4z"/><path d="M8 11h8M8 14h5"/></symbol>
+  <symbol id="i-orders" viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></symbol>
+  <symbol id="i-inventory" viewBox="0 0 24 24"><path d="M3 8l9-4 9 4-9 4z"/><path d="M3 8v9l9 4 9-4V8"/><path d="M12 12v9"/></symbol>
+  <symbol id="i-customers" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3 3-5 6-5s6 2 6 5"/><path d="M16 5a3 3 0 0 1 0 6M18 20c0-2-1-4-2-5"/></symbol>
+  <symbol id="i-suppliers" viewBox="0 0 24 24"><path d="M3 21V9l6-4v16"/><path d="M9 21V9l6 3v9"/><path d="M15 21V12l6 2v7"/><path d="M6 12h.01M6 16h.01M12 15h.01M12 18h.01"/></symbol>
+  <symbol id="i-delivery" viewBox="0 0 24 24"><path d="M3 16V7h11v9"/><path d="M14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></symbol>
+  <symbol id="i-reports" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><path d="M20 11l-8 8a5 5 0 0 1-7-7l8-8a3 3 0 0 1 4 4l-8 8a1 1 0 0 1-2-2l7-7"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3l9 17H3z"/><path d="M12 9v5M12 17h.01"/></symbol>
+</svg>
+
+<p class="banner" id="offline-banner" role="status" hidden>Offline. Drafts are queued on this device and sent when the connection returns.</p>
+
+<section id="auth" class="auth" hidden aria-labelledby="auth-title">
+  <div class="auth-card">
+    <div class="brand">
+      <span class="mark">व</span>
+      <span>
+        <span class="word">VyapaarMate</span>
+        <span class="word-sub">Order desk</span>
+      </span>
+    </div>
+    <h1 id="auth-title">Sign in</h1>
+    <p class="lede" id="auth-lede">Use the owner account for this shop.</p>
+    <form id="auth-form">
+      <label class="field" id="name-field" hidden>Name
+        <input name="name" autocomplete="name" maxlength="80">
+      </label>
+      <label class="field">Email
+        <input name="email" type="email" autocomplete="username" required>
+      </label>
+      <label class="field">Password
+        <input name="password" type="password" autocomplete="current-password" minlength="8" required>
+      </label>
+      <p class="note bad" id="auth-error" role="alert" hidden></p>
+      <button class="btn primary" type="submit" id="auth-submit">Sign in</button>
+    </form>
+    <p class="hint" id="auth-hint">No default password. The first visit creates the owner account.</p>
+    <div class="lang-row" role="group" aria-label="Language">
+      <button class="chip" type="button" data-lang="en" aria-pressed="true">English</button>
+      <button class="chip" type="button" data-lang="ta" aria-pressed="false">தமிழ்</button>
+      <button class="chip" type="button" data-lang="hi" aria-pressed="false">हिन्दी</button>
+    </div>
+  </div>
+</section>
+
+<div class="shell" id="app" hidden>
+  <aside class="sidebar" aria-label="Workspace">
+    <div class="brand">
+      <span class="mark">व</span>
+      <span>
+        <span class="word">VyapaarMate</span>
+        <span class="word-sub" id="side-sub">Order desk</span>
+      </span>
+    </div>
+    <nav class="side-nav" aria-label="Main">
+      <button class="nav-btn" data-go="home"><svg class="ic"><use href="#i-home"/></svg><span data-i18n="nav.home">Home</span></button>
+      <button class="nav-btn" data-go="ask"><svg class="ic"><use href="#i-ask"/></svg><span data-i18n="nav.ask">Ask</span></button>
+      <button class="nav-btn" data-go="orders"><svg class="ic"><use href="#i-orders"/></svg><span data-i18n="nav.orders">Orders</span></button>
+      <button class="nav-btn" data-go="inventory"><svg class="ic"><use href="#i-inventory"/></svg><span data-i18n="nav.inventory">Inventory</span></button>
+      <button class="nav-btn" data-go="customers"><svg class="ic"><use href="#i-customers"/></svg><span data-i18n="nav.customers">Customers</span></button>
+      <button class="nav-btn" data-go="suppliers"><svg class="ic"><use href="#i-suppliers"/></svg><span data-i18n="nav.suppliers">Suppliers</span></button>
+      <button class="nav-btn" data-go="delivery"><svg class="ic"><use href="#i-delivery"/></svg><span data-i18n="nav.delivery">Delivery</span></button>
+      <button class="nav-btn" data-go="reports"><svg class="ic"><use href="#i-reports"/></svg><span data-i18n="nav.reports">Reports</span></button>
+      <button class="nav-btn" data-go="settings"><svg class="ic"><use href="#i-settings"/></svg><span data-i18n="nav.settings">Settings</span></button>
+    </nav>
+    <p class="side-foot" id="side-foot">Signed in</p>
+  </aside>
+
+  <div class="app">
+    <header class="topbar">
+      <button class="icon-btn only-phone" id="menu-btn" aria-label="Open menu" aria-haspopup="dialog">
+        <svg class="ic"><use href="#i-menu"/></svg>
+      </button>
+      <p class="topbar-title" id="topbar-title">Home</p>
+      <span class="proto-chip">Live</span>
+      <button class="lang-chip" id="lang-chip" aria-label="Language and settings">EN</button>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <section class="view" data-view="home" aria-labelledby="home-h">
+        <p class="eyebrow" id="home-date"></p>
+        <h1 id="home-h">Home</h1>
+        <p class="lede" id="home-lede"></p>
+        <div class="brief" id="home-brief"></div>
+        <div class="stats" id="home-stats" aria-label="Today"></div>
+        <div id="queue-home"></div>
+      </section>
+
+      <section class="view" data-view="ask" aria-labelledby="ask-h" hidden>
+        <p class="eyebrow">Conversation</p>
+        <h1 id="ask-h">Ask VyapaarMate</h1>
+        <p class="lede" data-i18n="ask.lede">Type a request in Tamil, English or Hindi. A draft is prepared first. Nothing moves stock until you approve it.</p>
+        <div class="chips" aria-label="Examples">
+          <button class="chip" type="button" data-prompt="20 packet Parle-G for Ravi Stores">Order for Ravi Stores</button>
+          <button class="chip" type="button" data-prompt="1 Aashirvaad atta">Pack question</button>
+          <button class="chip" type="button" data-prompt="2 packet Bru coffee">Low stock test</button>
+        </div>
+        <div class="chat" id="chat" aria-live="polite"></div>
+        <div id="queue-ask"></div>
+        <form class="composer" id="composer">
+          <label class="field">Customer
+            <select id="ask-customer"><option value="">Walk-in (no credit)</option></select>
+          </label>
+          <label class="sr-only" for="message">Your message</label>
+          <textarea id="message" rows="2" placeholder="20 packet Parle-G for Ravi Stores" autocomplete="off"></textarea>
+          <div class="composer-row">
+            <button class="icon-btn" type="button" disabled title="Voice input is not available in this build">
+              <svg class="ic"><use href="#i-mic"/></svg><span class="sr-only">Voice input, not available</span>
+            </button>
+            <button class="icon-btn" type="button" disabled title="Photo input is not available in this build">
+              <svg class="ic"><use href="#i-clip"/></svg><span class="sr-only">Photo input, not available</span>
+            </button>
+            <button class="btn primary" type="submit" data-i18n="action.send">Send</button>
+          </div>
+          <p class="hint" data-i18n="hint.voice">Voice and photos are blocked in this build. Paste the written message instead.</p>
+        </form>
+      </section>
+
+      <section class="view" data-view="orders" aria-labelledby="orders-h" hidden>
+        <p class="eyebrow">Orders</p>
+        <h1 id="orders-h">Orders</h1>
+        <p class="lede" data-i18n="orders.lede">A prepared order is a draft. Approval moves stock and is written to the ledger.</p>
+        <div class="filter-row" role="group" aria-label="Filter by status">
+          <button class="chip on" data-filter="mine" data-i18n="filter.mine">Needs me</button>
+          <button class="chip" data-filter="all" data-i18n="filter.all">All</button>
+          <button class="chip" data-filter="awaiting" data-i18n="filter.awaiting">Needs approval</button>
+          <button class="chip" data-filter="hold" data-i18n="filter.hold">On hold</button>
+          <button class="chip" data-filter="completed" data-i18n="filter.completed">Completed</button>
+        </div>
+        <div class="list" id="order-list"></div>
+      </section>
+
+      <section class="view" data-view="inventory" aria-labelledby="inventory-h" hidden>
+        <p class="eyebrow">Inventory</p>
+        <h1 id="inventory-h">Inventory</h1>
+        <p class="lede" data-i18n="inventory.lede">Low items first. Every change writes a ledger row with the balance after it.</p>
+        <div class="list" id="stock-list"></div>
+        <h2 class="sub" data-i18n="inventory.ledger">Stock ledger</h2>
+        <div class="list" id="ledger-list"></div>
+      </section>
+
+      <section class="view" data-view="customers" aria-labelledby="customers-h" hidden>
+        <p class="eyebrow">Customers</p>
+        <h1 id="customers-h">Customers</h1>
+        <p class="lede" data-i18n="customers.lede">Due, limit and available credit. A payment cannot go above the outstanding amount.</p>
+        <div class="list" id="customer-list"></div>
+      </section>
+
+      <section class="view" data-view="suppliers" aria-labelledby="suppliers-h" hidden>
+        <p class="eyebrow">Suppliers</p>
+        <h1 id="suppliers-h">Suppliers</h1>
+        <div class="card empty">
+          <h2>Not in this build</h2>
+          <p class="muted">Supplier records and purchase orders are not implemented. Stock can be received with a bill number on the inventory screen, but no payable is tracked.</p>
+          <button class="btn" data-go="inventory">Open inventory</button>
+        </div>
+      </section>
+
+      <section class="view" data-view="delivery" aria-labelledby="delivery-h" hidden>
+        <p class="eyebrow">Delivery</p>
+        <h1 id="delivery-h">Delivery</h1>
+        <div class="card empty">
+          <h2>Not in this build</h2>
+          <p class="muted">Routes, dispatch and delivery status are not implemented. A completed order is not a delivered order.</p>
+          <button class="btn" data-go="orders">Open orders</button>
+        </div>
+      </section>
+
+      <section class="view" data-view="reports" aria-labelledby="reports-h" hidden>
+        <p class="eyebrow">Reports</p>
+        <h1 id="reports-h">Reports</h1>
+        <p class="lede" data-i18n="reports.lede">Totals from completed orders. Money is read from the database, not from this screen.</p>
+        <div class="stats" id="report-tiles"></div>
+        <div class="card">
+          <h2 data-i18n="reports.by_product">Sales by product</h2>
+          <table class="bill" aria-label="Sales by product">
+            <thead><tr><th data-i18n="col.product">Product</th><th data-i18n="col.units">Units</th><th data-i18n="col.revenue">Revenue</th></tr></thead>
+            <tbody id="sales-body"></tbody>
+          </table>
+          <p class="hint">CSV files use rupees and open with your signed-in session.</p>
+          <div class="row">
+            <a class="btn" href="/api/v1/reports/sales.csv" data-i18n="action.sales_csv">Sales CSV</a>
+            <a class="btn" href="/api/v1/reports/orders.csv" data-i18n="action.orders_csv">Orders CSV</a>
+          </div>
+        </div>
+        <p class="hint">Period filters (today, 7 days, 30 days) are not implemented yet; these are all-time totals.</p>
+      </section>
+
+      <section class="view" data-view="settings" aria-labelledby="settings-h" hidden>
+        <p class="eyebrow">Settings</p>
+        <h1 id="settings-h">Settings</h1>
+        <div class="card">
+          <h2 data-i18n="settings.language">Language</h2>
+          <p class="muted">Labels and screen titles change. Product names, customer names and numbers do not.</p>
+          <div class="lang-row" role="radiogroup" aria-label="Interface language">
+            <button class="chip" data-lang="en" role="radio" aria-checked="true">English</button>
+            <button class="chip" data-lang="ta" role="radio" aria-checked="false">தமிழ்</button>
+            <button class="chip" data-lang="hi" role="radio" aria-checked="false">हिन्दी</button>
+          </div>
+        </div>
+        <div class="card">
+          <h2 data-i18n="settings.who">Who you are</h2>
+          <div id="me-card"></div>
+        </div>
+        <div class="card">
+          <h2 data-i18n="settings.permissions">Your permissions</h2>
+          <p class="muted" id="permissions"></p>
+        </div>
+        <div class="card">
+          <h2 data-i18n="settings.build">This build</h2>
+          <div id="capabilities"></div>
+          <button class="btn ghost" id="install-btn" data-i18n="action.install" hidden>Install app</button>
+          <p class="hint" id="install-hint">Use your browser menu and "Add to Home screen" if the install button does not appear.</p>
+        </div>
+        <div class="card">
+          <h2 data-i18n="settings.signout">Sign out</h2>
+          <p class="muted">This ends the session on this device.</p>
+          <button class="btn danger" id="logout-btn" data-i18n="action.signout">Sign out</button>
+        </div>
+      </section>
+    </main>
+
+    <nav class="tabbar" aria-label="Primary">
+      <button class="tab" data-go="home"><svg class="ic"><use href="#i-home"/></svg><span data-i18n="nav.home">Home</span></button>
+      <button class="tab" data-go="ask"><svg class="ic"><use href="#i-ask"/></svg><span data-i18n="nav.ask">Ask</span></button>
+      <button class="tab" data-go="orders"><svg class="ic"><use href="#i-orders"/></svg><span data-i18n="nav.orders">Orders</span></button>
+      <button class="tab" data-go="inventory"><svg class="ic"><use href="#i-inventory"/></svg><span data-i18n="nav.inventory">Inventory</span></button>
+      <button class="tab" data-go="reports"><svg class="ic"><use href="#i-reports"/></svg><span data-i18n="nav.reports">Reports</span></button>
+    </nav>
+  </div>
+</div>
+
+<dialog id="drawer" aria-labelledby="drawer-title">
+  <div class="drawer-head">
+    <span class="word" id="drawer-title">Menu</span>
+    <button class="icon-btn" data-close aria-label="Close menu"><svg class="ic"><use href="#i-close"/></svg></button>
+  </div>
+  <nav class="drawer-nav" aria-label="All areas">
+    <button class="nav-btn" data-go="home"><svg class="ic"><use href="#i-home"/></svg><span data-i18n="nav.home">Home</span></button>
+    <button class="nav-btn" data-go="ask"><svg class="ic"><use href="#i-ask"/></svg><span data-i18n="nav.ask">Ask</span></button>
+    <button class="nav-btn" data-go="orders"><svg class="ic"><use href="#i-orders"/></svg><span data-i18n="nav.orders">Orders</span></button>
+    <button class="nav-btn" data-go="inventory"><svg class="ic"><use href="#i-inventory"/></svg><span data-i18n="nav.inventory">Inventory</span></button>
+    <button class="nav-btn" data-go="customers"><svg class="ic"><use href="#i-customers"/></svg><span data-i18n="nav.customers">Customers</span></button>
+    <button class="nav-btn" data-go="suppliers"><svg class="ic"><use href="#i-suppliers"/></svg><span data-i18n="nav.suppliers">Suppliers</span></button>
+    <button class="nav-btn" data-go="delivery"><svg class="ic"><use href="#i-delivery"/></svg><span data-i18n="nav.delivery">Delivery</span></button>
+    <button class="nav-btn" data-go="reports"><svg class="ic"><use href="#i-reports"/></svg><span data-i18n="nav.reports">Reports</span></button>
+    <button class="nav-btn" data-go="settings"><svg class="ic"><use href="#i-settings"/></svg><span data-i18n="nav.settings">Settings</span></button>
+  </nav>
+</dialog>
+
+<dialog id="sheet" aria-labelledby="sheet-title">
+  <div class="sheet-head">
+    <h2 id="sheet-title">Details</h2>
+    <button class="icon-btn" data-close aria-label="Close"><svg class="ic"><use href="#i-close"/></svg></button>
+  </div>
+  <div id="sheet-body"></div>
+</dialog>
+
+<p class="toast" id="toast" role="status" hidden></p>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

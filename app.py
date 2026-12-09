@@ -41,6 +41,7 @@ EXAMPLES = [
 
 try:
     import config
+    from auth import service as auth_service
     from core import approval as approval_service
     from core.state_machine import to_legacy
     from data.seed import ensure_seeded
@@ -135,7 +136,21 @@ def db():
 
 
 def current_business() -> dict:
+    session = st.session_state.get("session")
+    if session is not None:
+        ctx = session.ctx
+        return {
+            "id": ctx.business_id,
+            "name": ctx.business_name,
+            "type": ctx.business_type,
+        }
     return ensure_seeded(db())
+
+
+def actor_name() -> str:
+    """The audit name for the person who is signed in."""
+    session = st.session_state.get("session")
+    return session.ctx.actor if session is not None else "owner"
 
 
 def init_state() -> None:
@@ -149,6 +164,8 @@ def init_state() -> None:
     st.session_state.setdefault("draft_message", "")
     st.session_state.setdefault("customer_key", "walk-in")
     st.session_state.setdefault("flash", None)
+    st.session_state.setdefault("session_token", None)
+    st.session_state.setdefault("session", None)
 
 
 def flash(kind: str, message: str) -> None:
@@ -231,7 +248,10 @@ def cb_approve() -> None:
         return
     try:
         verification = approval_service.commit(
-            db(), order_id, idempotency_key=st.session_state.get("idempotency_key")
+            db(),
+            order_id,
+            idempotency_key=st.session_state.get("idempotency_key"),
+            actor=actor_name(),
         )
     except Exception as exc:  # noqa: BLE001
         st.session_state["engine_error"] = f"{type(exc).__name__}: {exc}"
@@ -246,7 +266,9 @@ def cb_reject() -> None:
     if not order_id:
         return
     try:
-        approval_service.reject(db(), order_id, note="rejected in the order desk")
+        approval_service.reject(
+            db(), order_id, note="rejected in the order desk", actor=actor_name()
+        )
     except Exception as exc:  # noqa: BLE001
         st.session_state["engine_error"] = f"{type(exc).__name__}: {exc}"
         return
@@ -707,6 +729,14 @@ def render_sidebar() -> str:
             unsafe_allow_html=True,
         )
 
+        session = st.session_state.get("session")
+        if session is not None:
+            st.markdown(
+                f'<div class="vm-word-sub" style="margin:-4px 0 12px 44px;">'
+                f'{esc(session.ctx.actor)} · {esc(session.ctx.role)}</div>',
+                unsafe_allow_html=True,
+            )
+
         page = st.radio("Navigation", PAGES, label_visibility="collapsed", key="nav")
 
         with st.container(key="side_status"):
@@ -733,6 +763,20 @@ messaging system is connected.</div>
 """,
                 unsafe_allow_html=True,
             )
+            if st.button(
+                "Sign out", key="signout", type="tertiary", width="stretch"
+            ):
+                auth_service.logout(db(), st.session_state.get("session_token"))
+                for key in (
+                    "session",
+                    "session_token",
+                    "prepared",
+                    "verification",
+                    "approval",
+                    "idempotency_key",
+                ):
+                    st.session_state.pop(key, None)
+                st.rerun()
     return page
 
 
@@ -1543,12 +1587,23 @@ def view_catalogue() -> None:
                 try:
                     if direction == "Goods received":
                         result = inventory_service.restock(
-                            db(), business, sku, int(quantity), note=note or None
+                            db(),
+                            business,
+                            sku,
+                            int(quantity),
+                            note=note or None,
+                            actor=actor_name(),
                         )
                         flash("ok small", f"Received {quantity} × {result['name']}. Stock is now {result['stock']}.")
                     else:
                         result = inventory_service.adjust(
-                            db(), business, sku, -int(quantity), reason=out_reason, note=note or None
+                            db(),
+                            business,
+                            sku,
+                            -int(quantity),
+                            reason=out_reason,
+                            note=note or None,
+                            actor=actor_name(),
                         )
                         flash("ok small", f"Removed {quantity} × {result['name']}. Stock is now {result['stock']}.")
                     st.rerun()
@@ -1573,7 +1628,11 @@ def view_catalogue() -> None:
                 if saved:
                     try:
                         repositories.set_product_price(
-                            db(), business["id"], price_sku, int(round(price * 100))
+                            db(),
+                            business["id"],
+                            price_sku,
+                            int(round(price * 100)),
+                            actor=actor_name(),
                         )
                         flash("ok small", f"Price for {price_sku} set to ₹{price:,.2f}.")
                         st.rerun()
@@ -1600,6 +1659,7 @@ def view_catalogue() -> None:
                         stock_qty=int(new_stock),
                         pack_size=new_pack.strip() or None,
                         unit=(new_pack.strip()[-2:].lower() if new_pack.strip() else None),
+                        actor=actor_name(),
                     )
                     flash("ok small", f"Added {new_sku.strip().upper()} to the live catalogue.")
                     st.rerun()
@@ -1620,7 +1680,12 @@ def view_catalogue() -> None:
             if alias_saved:
                 try:
                     repositories.save_alias(
-                        db(), business["id"], alias_sku, alias_text, language=alias_lang
+                        db(),
+                        business["id"],
+                        alias_sku,
+                        alias_text,
+                        language=alias_lang,
+                        actor=actor_name(),
                     )
                     flash(
                         "ok small",
@@ -1770,7 +1835,7 @@ def render_order_ops(orders: list[dict], business: dict) -> None:
                         else:
                             try:
                                 verification = approval_service.cancel(
-                                    db(), order["id"], note=note or None
+                                    db(), order["id"], note=note or None, actor=actor_name()
                                 )
                                 flash(
                                     "ok small" if verification.verified else "bad small",
@@ -1935,6 +2000,7 @@ def view_customers() -> None:
                         int(round(amount * 100)),
                         method=method,
                         reference=reference or None,
+                        actor=actor_name(),
                     )
                     flash(
                         "ok small",
@@ -1989,6 +2055,7 @@ def view_customers() -> None:
                         name=cust_name,
                         language=cust_lang,
                         credit_limit_minor=int(round(limit * 100)),
+                        actor=actor_name(),
                     )
                     flash("ok small", f"Saved customer {cust_key.strip().upper()}.")
                     st.rerun()
@@ -2199,9 +2266,101 @@ def view_trust() -> None:
 # --------------------------------------------------------------------------- page
 
 
+def _login_error(message: str) -> None:
+    st.markdown(
+        f'<div class="vm-note bad small">{esc(message)}</div>', unsafe_allow_html=True
+    )
+
+
+def render_setup_form() -> None:
+    st.markdown(
+        '<div class="vm-hint">First run: create the owner account.</div>',
+        unsafe_allow_html=True,
+    )
+    with st.form("owner_setup"):
+        name = st.text_input("Your name", value="Owner")
+        email = st.text_input("Email", value="owner@local")
+        password = st.text_input(
+            "Password", type="password", help="At least 8 characters."
+        )
+        confirm = st.text_input("Confirm password", type="password")
+        submitted = st.form_submit_button(
+            "Create owner account", type="primary", width="stretch"
+        )
+    if not submitted:
+        return
+    if password != confirm:
+        _login_error("The two passwords do not match.")
+        return
+    try:
+        result = auth_service.create_owner(
+            db(), email=email, password=password, name=name
+        )
+    except Exception as exc:  # noqa: BLE001
+        _login_error(str(exc))
+        return
+    st.session_state["session_token"] = result["token"]
+    st.rerun()
+
+
+def render_signin_form() -> None:
+    with st.form("sign_in"):
+        email = st.text_input("Email", value="owner@local")
+        password = st.text_input("Password", type="password")
+        submitted = st.form_submit_button("Sign in", type="primary", width="stretch")
+    if not submitted:
+        return
+    try:
+        result = auth_service.login(db(), email=email, password=password)
+    except Exception as exc:  # noqa: BLE001
+        _login_error(str(exc))
+        return
+    st.session_state["session_token"] = result["token"]
+    st.rerun()
+
+
+def render_login() -> None:
+    _, middle, _ = st.columns([1, 1.2, 1], gap="large")
+    with middle:
+        st.markdown(
+            '<div class="vm-side-brand" style="margin-bottom:18px">'
+            '<div class="vm-mark">व</div><div>'
+            '<div class="vm-word">VyapaarMate</div>'
+            '<div class="vm-word-sub">Order desk · kirana &amp; FMCG</div>'
+            "</div></div>",
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            '<div class="vm-eyebrow">Sign in</div>'
+            '<div class="vm-ptitle">Open the order desk</div>'
+            '<div class="vm-pnote">This desk reads and writes the SQLite database on '
+            "this machine. Only signed-in staff can use it.</div>",
+            unsafe_allow_html=True,
+        )
+        if auth_service.setup_required(db()):
+            render_setup_form()
+        else:
+            render_signin_form()
+
+
+def require_login() -> bool:
+    token = st.session_state.get("session_token")
+    session = auth_service.resolve(db(), token) if token else None
+    if session is None:
+        st.session_state.pop("session", None)
+        render_login()
+        return False
+    st.session_state["session"] = session
+    return True
+
+
 def main() -> None:
     init_state()
     st.markdown(CSS, unsafe_allow_html=True)
+    ensure_seeded(db())
+
+    if not require_login():
+        return
 
     page = render_sidebar()
     render_flash()

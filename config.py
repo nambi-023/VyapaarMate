@@ -6,9 +6,13 @@ thresholds from S0 are gone. `tests/test_config.py` still guards the numbers.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
+
+# Public interface version. One source for the API document and /capabilities.
+API_VERSION = "1.0.0"
 
 # Decision thresholds.
 MATCH_THRESHOLD = 0.70
@@ -33,7 +37,9 @@ MAX_ITEMS = 12
 # Data locations.
 CATALOGUE_PATH = BASE_DIR / "products.json"
 DATA_DIR = BASE_DIR / "data"
-DB_PATH = DATA_DIR / "vyapaarmate.db"
+# `VM_DB_PATH` lets a check or a second process use another database file. The
+# default is the local prototype database and does not change.
+DB_PATH = Path(os.environ.get("VM_DB_PATH") or (DATA_DIR / "vyapaarmate.db"))
 EMBEDDING_CACHE_PATH = DATA_DIR / "embeddings.json"
 ALIASES_PATH = DATA_DIR / "aliases.json"
 

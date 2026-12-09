@@ -515,7 +515,7 @@ def create_order(
             (
                 order_id,
                 product_id_for(conn, business_id, sku) if sku else None,
-                line.get("raw") or line.get("product_phrase") or "",
+                line.get("product_phrase") or line.get("raw") or "",
                 int(line.get("quantity") or 0),
                 None,
                 line.get("unit_price_paise"),
@@ -578,10 +578,15 @@ def list_orders(conn: sqlite3.Connection, business_id: int, limit: int = 50) -> 
         orders.append(
             {
                 "id": row["id"],
+                # The list view needs the same fields as get_order: the PWA showed
+                # every listed order as "Walk-in" because customer_id was missing.
+                "business_id": row["business_id"],
+                "customer_id": row["customer_id"],
                 "status": row["status"],
                 "total_minor": row["total_minor"],
                 "raw_message": row["raw_message"],
                 "language": row["language"],
+                "input_type": row["input_type"],
                 "created_at": row["created_at"],
                 "approved_by": row["approved_by"],
                 "hold_reason": row["hold_reason"],
@@ -731,3 +736,313 @@ def stock_value_minor(conn: sqlite3.Connection, business_id: int) -> int:
         (business_id,),
     ).fetchone()
     return int(row["value"] or 0)
+
+
+# ---------------------------------------------------------- application reads
+# Raw business-scoped rows for the application/API layer. These never compute
+# business rules and never leave the business boundary: the caller must pass the
+# business id from a resolved ActorContext, never from a request body.
+
+
+def catalogue_rows(conn: sqlite3.Connection, business_id: int) -> list[dict]:
+    rows = conn.execute(
+        "SELECT * FROM products WHERE business_id = ? ORDER BY sku", (business_id,)
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_product(conn: sqlite3.Connection, business_id: int, sku: str) -> dict | None:
+    row = conn.execute(
+        "SELECT * FROM products WHERE business_id = ? AND sku = ?", (business_id, sku)
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def customer_rows(conn: sqlite3.Connection, business_id: int) -> list[dict]:
+    rows = conn.execute(
+        "SELECT * FROM customers WHERE business_id = ? ORDER BY name", (business_id,)
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_customer(conn: sqlite3.Connection, business_id: int, key: str) -> dict | None:
+    row = conn.execute(
+        "SELECT * FROM customers WHERE business_id = ? AND key = ?", (business_id, key)
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def product_sku_map(conn: sqlite3.Connection, business_id: int) -> dict[int, str]:
+    """Database row id -> SKU, so an API item can name a SKU, not an internal id."""
+    rows = conn.execute(
+        "SELECT id, sku FROM products WHERE business_id = ?", (business_id,)
+    ).fetchall()
+    return {int(row["id"]): str(row["sku"]) for row in rows}
+
+
+# ------------------------------------------------------------------------- auth
+# Identity queries. Callers own the transaction; these functions do not commit.
+
+
+def first_business(conn: sqlite3.Connection) -> dict | None:
+    row = conn.execute("SELECT * FROM businesses ORDER BY id LIMIT 1").fetchone()
+    return dict(row) if row else None
+
+
+def get_business(conn: sqlite3.Connection, business_id: int) -> dict | None:
+    row = conn.execute(
+        "SELECT * FROM businesses WHERE id = ?", (int(business_id),)
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def owner_user_for_business(
+    conn: sqlite3.Connection, business_id: int
+) -> dict | None:
+    row = conn.execute(
+        "SELECT * FROM users WHERE business_id = ? AND role = 'owner' ORDER BY id LIMIT 1",
+        (int(business_id),),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def create_user(
+    conn: sqlite3.Connection,
+    *,
+    business_id: int,
+    name: str,
+    role: str,
+    email: str,
+    password_hash: str,
+) -> int:
+    cursor = conn.execute(
+        """INSERT INTO users
+             (business_id, name, role, email, password_hash, is_active, created_at)
+           VALUES (?, ?, ?, ?, ?, 1, ?)""",
+        (int(business_id), name, role, email, password_hash, now_iso()),
+    )
+    return int(cursor.lastrowid)
+
+
+def set_user_credentials(
+    conn: sqlite3.Connection,
+    user_id: int,
+    *,
+    email: str,
+    password_hash: str,
+    name: str | None = None,
+) -> None:
+    if name:
+        conn.execute(
+            "UPDATE users SET email = ?, password_hash = ?, name = ? WHERE id = ?",
+            (email, password_hash, name, int(user_id)),
+        )
+    else:
+        conn.execute(
+            "UPDATE users SET email = ?, password_hash = ? WHERE id = ?",
+            (email, password_hash, int(user_id)),
+        )
+
+
+def user_by_email(conn: sqlite3.Connection, email: str) -> dict | None:
+    row = conn.execute(
+        "SELECT * FROM users WHERE lower(email) = lower(?) AND email IS NOT NULL",
+        (email,),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def user_by_id(conn: sqlite3.Connection, user_id: int) -> dict | None:
+    row = conn.execute(
+        "SELECT * FROM users WHERE id = ?", (int(user_id),)
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def touch_last_login(
+    conn: sqlite3.Connection, user_id: int, when: str
+) -> None:
+    conn.execute(
+        "UPDATE users SET last_login_at = ? WHERE id = ?", (when, int(user_id))
+    )
+
+
+def memberships_for_user(
+    conn: sqlite3.Connection, user_id: int
+) -> list[dict]:
+    rows = conn.execute(
+        """
+        SELECT m.*, b.name AS business_name, b.type AS business_type
+        FROM business_memberships m JOIN businesses b ON b.id = m.business_id
+        WHERE m.user_id = ? ORDER BY m.is_default DESC, m.id
+        """,
+        (int(user_id),),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def membership_for(
+    conn: sqlite3.Connection, user_id: int, business_id: int
+) -> dict | None:
+    row = conn.execute(
+        """
+        SELECT m.*, b.name AS business_name, b.type AS business_type
+        FROM business_memberships m JOIN businesses b ON b.id = m.business_id
+        WHERE m.user_id = ? AND m.business_id = ?
+        """,
+        (int(user_id), int(business_id)),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def ensure_membership(
+    conn: sqlite3.Connection,
+    *,
+    user_id: int,
+    business_id: int,
+    role: str,
+    branch_id: int | None = None,
+    is_default: bool = False,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO business_memberships
+            (user_id, business_id, role, branch_id, is_default, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT (user_id, business_id) DO UPDATE SET
+            role = excluded.role,
+            branch_id = excluded.branch_id
+        """,
+        (
+            int(user_id),
+            int(business_id),
+            role,
+            branch_id,
+            1 if is_default else 0,
+            now_iso(),
+        ),
+    )
+
+
+def insert_session(
+    conn: sqlite3.Connection,
+    *,
+    token_hash: str,
+    user_id: int,
+    business_id: int,
+    branch_id: int | None,
+    csrf_token: str,
+    created_at: str,
+    expires_at: str,
+) -> int:
+    cursor = conn.execute(
+        """INSERT INTO sessions
+             (token_hash, user_id, business_id, branch_id, csrf_token,
+              created_at, expires_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (
+            token_hash,
+            int(user_id),
+            int(business_id),
+            branch_id,
+            csrf_token,
+            created_at,
+            expires_at,
+        ),
+    )
+    return int(cursor.lastrowid)
+
+
+def session_by_token_hash(
+    conn: sqlite3.Connection, token_hash: str
+) -> dict | None:
+    row = conn.execute(
+        "SELECT * FROM sessions WHERE token_hash = ?", (token_hash,)
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def revoke_session(
+    conn: sqlite3.Connection, token_hash: str, when: str
+) -> int:
+    cursor = conn.execute(
+        "UPDATE sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
+        (when, token_hash),
+    )
+    return int(cursor.rowcount or 0)
+
+
+def revoke_user_sessions(
+    conn: sqlite3.Connection, user_id: int, when: str
+) -> int:
+    cursor = conn.execute(
+        "UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+        (when, int(user_id)),
+    )
+    return int(cursor.rowcount or 0)
+
+
+# --------------------------------------------------------------- idempotency
+# A row starts at status_code = 0 (in progress) and is completed with the JSON
+# response. Callers own the transaction.
+
+
+def idempotency_get(
+    conn: sqlite3.Connection, business_id: int, key: str
+) -> dict | None:
+    row = conn.execute(
+        "SELECT * FROM idempotency_records WHERE business_id = ? AND idempotency_key = ?",
+        (int(business_id), key),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def idempotency_begin(
+    conn: sqlite3.Connection,
+    *,
+    business_id: int,
+    user_id: int | None,
+    key: str,
+    request_hash: str,
+    method: str,
+    path: str,
+    created_at: str,
+) -> None:
+    conn.execute(
+        """INSERT INTO idempotency_records
+             (business_id, user_id, idempotency_key, request_hash, method, path,
+              status_code, response_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, 0, '', ?)""",
+        (
+            int(business_id),
+            user_id,
+            key,
+            request_hash,
+            method,
+            path,
+            created_at,
+        ),
+    )
+
+
+def idempotency_finish(
+    conn: sqlite3.Connection,
+    business_id: int,
+    key: str,
+    status_code: int,
+    response_json: str,
+) -> None:
+    conn.execute(
+        "UPDATE idempotency_records SET status_code = ?, response_json = ? "
+        "WHERE business_id = ? AND idempotency_key = ?",
+        (int(status_code), response_json, int(business_id), key),
+    )
+
+
+def idempotency_delete(
+    conn: sqlite3.Connection, business_id: int, key: str
+) -> None:
+    conn.execute(
+        "DELETE FROM idempotency_records WHERE business_id = ? AND idempotency_key = ?",
+        (int(business_id), key),
+    )

@@ -5,5 +5,12 @@ sie-sdk==0.11.6
 numpy==2.5.5
 python-dotenv==1.2.4
 
+# API boundary (M1). Read-only until authentication lands in M2.
+fastapi==0.128.0
+pydantic==2.14.4
+uvicorn==0.40.0
+
 # Test-only dependency (added in S0 T0.2). Not needed to run the app.
 pytest==9.2.0
+# TestClient transport for the API tests.
+httpx==0.28.1

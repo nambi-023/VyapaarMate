@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b6b4f">
+  <title>VyapaarMate — prototype</title>
+<link rel="icon" href="data:,">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to main content</a>
+
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></symbol>
+  <symbol id="i-ask" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H4l2-4a8 8 0 1 1 15-4z"/><path d="M8 11h8M8 14h5"/></symbol>
+  <symbol id="i-orders" viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></symbol>
+  <symbol id="i-inventory" viewBox="0 0 24 24"><path d="M3 8l9-4 9 4-9 4z"/><path d="M3 8v9l9 4 9-4V8"/><path d="M12 12v9"/></symbol>
+  <symbol id="i-customers" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3 3-5 6-5s6 2 6 5"/><path d="M16 5a3 3 0 0 1 0 6M18 20c0-2-1-4-2-5"/></symbol>
+  <symbol id="i-suppliers" viewBox="0 0 24 24"><path d="M3 21V9l6-4v16"/><path d="M9 21V9l6 3v9"/><path d="M15 21V12l6 2v7"/><path d="M6 12h.01M6 16h.01M12 15h.01M12 18h.01"/></symbol>
+  <symbol id="i-delivery" viewBox="0 0 24 24"><path d="M3 16V7h11v9"/><path d="M14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></symbol>
+  <symbol id="i-reports" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><path d="M20 11l-8 8a5 5 0 0 1-7-7l8-8a3 3 0 0 1 4 4l-8 8a1 1 0 0 1-2-2l7-7"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3l9 17H3z"/><path d="M12 9v5M12 17h.01"/></symbol>
+</svg>
+
+<div class="shell">
+  <aside class="sidebar" aria-label="Workspace">
+    <div class="brand">
+      <span class="mark">व</span>
+      <span>
+        <span class="word">VyapaarMate</span>
+        <span class="word-sub">Order desk · FMCG</span>
+      </span>
+    </div>
+    <nav class="side-nav" aria-label="Main">
+      <button class="nav-btn" data-go="home"><svg class="ic"><use href="#i-home"/></svg><span data-i18n="nav.home">Home</span></button>
+      <button class="nav-btn" data-go="ask"><svg class="ic"><use href="#i-ask"/></svg><span data-i18n="nav.ask">Ask</span></button>
+      <button class="nav-btn" data-go="orders"><svg class="ic"><use href="#i-orders"/></svg><span data-i18n="nav.orders">Orders</span></button>
+      <button class="nav-btn" data-go="inventory"><svg class="ic"><use href="#i-inventory"/></svg><span data-i18n="nav.inventory">Inventory</span></button>
+      <button class="nav-btn" data-go="customers"><svg class="ic"><use href="#i-customers"/></svg><span data-i18n="nav.customers">Customers</span></button>
+      <button class="nav-btn" data-go="suppliers"><svg class="ic"><use href="#i-suppliers"/></svg><span data-i18n="nav.suppliers">Suppliers</span></button>
+      <button class="nav-btn" data-go="delivery"><svg class="ic"><use href="#i-delivery"/></svg><span data-i18n="nav.delivery">Delivery</span></button>
+      <button class="nav-btn" data-go="reports"><svg class="ic"><use href="#i-reports"/></svg><span data-i18n="nav.reports">Reports</span></button>
+      <button class="nav-btn" data-go="settings"><svg class="ic"><use href="#i-settings"/></svg><span data-i18n="nav.settings">Settings</span></button>
+    </nav>
+    <p class="side-foot">Prototype · sample data.<br>No server, no saved changes.</p>
+  </aside>
+
+  <div class="app">
+    <header class="topbar">
+      <button class="icon-btn only-phone" id="menu-btn" aria-label="Open menu" aria-haspopup="dialog">
+        <svg class="ic"><use href="#i-menu"/></svg>
+      </button>
+      <p class="topbar-title" id="topbar-title">Home</p>
+      <span class="proto-chip">Prototype</span>
+      <button class="lang-chip" id="lang-chip" aria-label="Language and settings">EN</button>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <section class="view" data-view="home" aria-labelledby="home-h">
+        <p class="eyebrow">Wednesday, 9 December · Sri Lakshmi Stores</p>
+        <h1 id="home-h">Good morning, Owner</h1>
+        <p class="lede">Three things need a decision today.</p>
+
+        <div class="brief">
+          <article class="card brief-card">
+            <p class="tag amber">Credit</p>
+            <h2>Kumar Provision owes ₹2,800 for 34 days</h2>
+            <p class="muted">The limit is ₹3,000. New orders for this customer are on hold.</p>
+            <div class="row">
+              <button class="btn" data-go="customers">Open customer</button>
+              <button class="btn ghost" data-reminder="C002">Draft reminder</button>
+            </div>
+          </article>
+          <article class="card brief-card">
+            <p class="tag">Stock</p>
+            <h2>Bru Coffee and Surf Excel are below reorder level</h2>
+            <p class="muted">Bru: 10 left, reorder at 12. Surf Excel: 8 left, reorder at 10.</p>
+            <div class="row"><button class="btn" data-go="inventory">Open inventory</button></div>
+          </article>
+          <article class="card brief-card">
+            <p class="tag green">Decision</p>
+            <h2>Order #1042 is waiting for approval</h2>
+            <p class="muted">Ravi Stores · 20 × Parle-G 250g · ₹500.00</p>
+            <div class="row"><button class="btn" data-go="orders">Review order</button></div>
+          </article>
+        </div>
+
+        <div class="stats" aria-label="Today">
+          <div class="stat"><span>Today</span><strong>₹1,280</strong><small>4 orders</small></div>
+          <div class="stat"><span>Unpaid</span><strong>₹2,800</strong><small>1 customer</small></div>
+          <div class="stat"><span>Low stock</span><strong>2</strong><small>SKUs</small></div>
+        </div>
+      </section>
+
+      <section class="view" data-view="ask" aria-labelledby="ask-h" hidden>
+        <p class="eyebrow">Conversation</p>
+        <h1 id="ask-h">Ask VyapaarMate</h1>
+        <p class="lede">Type a request in Tamil, English or Hindi. Check every number before you approve.</p>
+
+        <div class="chips" aria-label="Examples">
+          <button class="chip" data-prompt="Inniku stock la enna kammiya irukku?">இன்னைக்கு என்ன கம்மி?</button>
+          <button class="chip" data-prompt="20 packet Parle-G for Ravi Stores">Order for Ravi Stores</button>
+          <button class="chip" data-prompt="1 Aashirvaad atta">Pack question</button>
+          <button class="chip" data-prompt="Show overdue customers">Overdue customers</button>
+        </div>
+
+        <div class="chat" id="chat" aria-live="polite">
+          <article class="msg bot">
+            <p>I can prepare an order, check stock, show unpaid customers, and draft a reminder. Nothing is sent or approved without you.</p>
+          </article>
+        </div>
+
+        <form class="composer" id="composer">
+          <label class="sr-only" for="message">Your message</label>
+          <textarea id="message" rows="2" placeholder="aashirvaad atta 5 kilo" autocomplete="off"></textarea>
+          <div class="composer-row">
+            <button class="icon-btn" type="button" disabled title="Voice input is not available in this build">
+              <svg class="ic"><use href="#i-mic"/></svg><span class="sr-only">Voice input, not available</span>
+            </button>
+            <button class="icon-btn" type="button" disabled title="Photo input is not available in this build">
+              <svg class="ic"><use href="#i-clip"/></svg><span class="sr-only">Photo input, not available</span>
+            </button>
+            <button class="btn primary" type="submit" data-i18n="action.send">Send</button>
+          </div>
+        </form>
+        <p class="hint">Voice and photos are blocked in this build. Paste the written message instead.</p>
+      </section>
+
+      <section class="view" data-view="orders" aria-labelledby="orders-h" hidden>
+        <p class="eyebrow">Orders</p>
+        <h1 id="orders-h">Orders</h1>
+        <div class="filter-row" role="group" aria-label="Filter by status">
+          <button class="chip on" data-filter="mine">Needs me</button>
+          <button class="chip" data-filter="all">All</button>
+          <button class="chip" data-filter="awaiting">Needs approval</button>
+          <button class="chip" data-filter="hold">On hold</button>
+          <button class="chip" data-filter="completed">Completed</button>
+        </div>
+        <div class="list" id="order-list"></div>
+      </section>
+
+      <section class="view" data-view="inventory" aria-labelledby="inv-h" hidden>
+        <p class="eyebrow">Inventory</p>
+        <h1 id="inv-h">Inventory</h1>
+        <p class="lede">Low items come first. Every change writes a ledger row.</p>
+        <div class="list" id="stock-list"></div>
+        <h2 class="sub">Recent stock ledger</h2>
+        <div class="list" id="ledger-list"></div>
+      </section>
+
+      <section class="view" data-view="customers" aria-labelledby="cust-h" hidden>
+        <p class="eyebrow">Customers</p>
+        <h1 id="cust-h">Customers</h1>
+        <p class="lede">Due, limit and available credit on one line.</p>
+        <div class="list" id="customer-list"></div>
+      </section>
+
+      <section class="view" data-view="suppliers" aria-labelledby="sup-h" hidden>
+        <p class="eyebrow">Suppliers</p>
+        <h1 id="sup-h">Suppliers</h1>
+        <div class="card empty">
+          <svg class="ic big"><use href="#i-suppliers"/></svg>
+          <h2>Not in this version</h2>
+          <p class="muted">Supplier records, purchase orders and goods receipts arrive in W4. No supplier data is invented here.</p>
+          <p class="hint">Until then, stock receipts are recorded with a note from Inventory.</p>
+          <button class="btn" data-go="inventory">Open inventory</button>
+        </div>
+      </section>
+
+      <section class="view" data-view="delivery" aria-labelledby="del-h" hidden>
+        <p class="eyebrow">Delivery</p>
+        <h1 id="del-h">Delivery</h1>
+        <div class="card empty">
+          <svg class="ic big"><use href="#i-delivery"/></svg>
+          <h2>Not in this version</h2>
+          <p class="muted">Dispatch, picking lists, proof of delivery and COD arrive in W5. An order marked completed is not yet a delivered order.</p>
+          <button class="btn" data-go="orders">Open orders</button>
+        </div>
+      </section>
+
+      <section class="view" data-view="reports" aria-labelledby="rep-h" hidden>
+        <p class="eyebrow">Reports</p>
+        <h1 id="rep-h">Business reports</h1>
+        <div class="filter-row" role="group" aria-label="Period">
+          <button class="chip on">Today</button>
+          <button class="chip">7 days</button>
+          <button class="chip">30 days</button>
+        </div>
+        <div class="stats">
+          <div class="stat"><span>Revenue</span><strong>₹8,420</strong><small>today</small></div>
+          <div class="stat"><span>Orders</span><strong>14</strong><small>today</small></div>
+          <div class="stat"><span>Stock value</span><strong>₹28,240</strong><small>price × stock</small></div>
+          <div class="stat"><span>Credit out</span><strong>₹2,800</strong><small>1 customer</small></div>
+        </div>
+        <h2 class="sub">Sales by hour</h2>
+        <div class="bars" role="img" aria-label="Sales by hour, highest at 11 am">
+          <span style="--h:22%" title="8 am ₹420"></span><span style="--h:38%" title="9 am ₹760"></span>
+          <span style="--h:64%" title="10 am ₹1,240"></span><span style="--h:96%" title="11 am ₹1,860"></span>
+          <span style="--h:58%" title="12 pm ₹1,120"></span><span style="--h:40%" title="1 pm ₹780"></span>
+          <span style="--h:30%" title="2 pm ₹590"></span><span style="--h:18%" title="3 pm ₹350"></span>
+        </div>
+        <p class="hint">Bars are sample data in this prototype. The build reads them from the orders table.</p>
+        <h2 class="sub">Needs attention</h2>
+        <div class="list">
+          <div class="row-card"><div><strong>2 SKUs below reorder level</strong><p class="muted">Bru Coffee, Surf Excel</p></div><button class="btn ghost" data-go="inventory">Open</button></div>
+          <div class="row-card"><div><strong>₹2,800 overdue by 34 days</strong><p class="muted">Kumar Provision</p></div><button class="btn ghost" data-reminder="C002">Remind</button></div>
+        </div>
+      </section>
+
+      <section class="view" data-view="settings" aria-labelledby="set-h" hidden>
+        <p class="eyebrow">Settings</p>
+        <h1 id="set-h">Settings</h1>
+        <div class="card">
+          <h2>Language</h2>
+          <p class="muted">Labels change. Product names, customer names and numbers do not.</p>
+          <div class="lang-row" role="radiogroup" aria-label="Interface language">
+            <button class="chip" data-lang="en" role="radio" aria-checked="true">English</button>
+            <button class="chip" data-lang="ta" role="radio" aria-checked="false">தமிழ்</button>
+            <button class="chip" data-lang="hi" role="radio" aria-checked="false">हिन्दी</button>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Who you are</h2>
+          <p><strong>Owner</strong> · owner@local<br><span class="muted">Sri Lakshmi Stores · one branch</span></p>
+          <p class="hint">Owner can approve orders, change prices and record payments. Other roles see fewer actions.</p>
+        </div>
+        <div class="card">
+          <h2>This build</h2>
+          <p class="muted">Prototype only. No login, no saved data, no message is sent.</p>
+          <button class="btn ghost" disabled>Sign out (prototype)</button>
+        </div>
+      </section>
+    </main>
+
+    <nav class="tabbar" aria-label="Primary">
+      <button class="tab" data-go="home"><svg class="ic"><use href="#i-home"/></svg><span data-i18n="nav.home">Home</span></button>
+      <button class="tab" data-go="ask"><svg class="ic"><use href="#i-ask"/></svg><span data-i18n="nav.ask">Ask</span></button>
+      <button class="tab" data-go="orders"><svg class="ic"><use href="#i-orders"/></svg><span data-i18n="nav.orders">Orders</span></button>
+      <button class="tab" data-go="inventory"><svg class="ic"><use href="#i-inventory"/></svg><span data-i18n="nav.inventory">Stock</span></button>
+      <button class="tab" data-go="reports"><svg class="ic"><use href="#i-reports"/></svg><span data-i18n="nav.reports">Reports</span></button>
+    </nav>
+  </div>
+</div>
+
+<dialog id="drawer" aria-label="Menu">
+  <div class="drawer-head">
+    <span class="word">Menu</span>
+    <button class="icon-btn" data-close aria-label="Close menu"><svg class="ic"><use href="#i-close"/></svg></button>
+  </div>
+  <nav class="drawer-nav" aria-label="All areas">
+    <button class="nav-btn" data-go="home"><svg class="ic"><use href="#i-home"/></svg><span data-i18n="nav.home">Home</span></button>
+    <button class="nav-btn" data-go="ask"><svg class="ic"><use href="#i-ask"/></svg><span data-i18n="nav.ask">Ask</span></button>
+    <button class="nav-btn" data-go="orders"><svg class="ic"><use href="#i-orders"/></svg><span data-i18n="nav.orders">Orders</span></button>
+    <button class="nav-btn" data-go="inventory"><svg class="ic"><use href="#i-inventory"/></svg><span data-i18n="nav.inventory">Inventory</span></button>
+    <button class="nav-btn" data-go="customers"><svg class="ic"><use href="#i-customers"/></svg><span data-i18n="nav.customers">Customers</span></button>
+    <button class="nav-btn" data-go="suppliers"><svg class="ic"><use href="#i-suppliers"/></svg><span data-i18n="nav.suppliers">Suppliers</span></button>
+    <button class="nav-btn" data-go="delivery"><svg class="ic"><use href="#i-delivery"/></svg><span data-i18n="nav.delivery">Delivery</span></button>
+    <button class="nav-btn" data-go="reports"><svg class="ic"><use href="#i-reports"/></svg><span data-i18n="nav.reports">Reports</span></button>
+    <button class="nav-btn" data-go="settings"><svg class="ic"><use href="#i-settings"/></svg><span data-i18n="nav.settings">Settings</span></button>
+  </nav>
+</dialog>
+
+<dialog id="sheet" aria-labelledby="sheet-title">
+  <div class="sheet-head">
+    <h2 id="sheet-title">Details</h2>
+    <button class="icon-btn" data-close aria-label="Close"><svg class="ic"><use href="#i-close"/></svg></button>
+  </div>
+  <div id="sheet-body"></div>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<script src="app.js" type="module"></script>
+</body>
+</html>

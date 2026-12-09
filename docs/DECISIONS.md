@@ -104,3 +104,122 @@ delete. This is what makes "why is stock 14?" answerable and what lets a verifie
 commit compare a re-read against an intent. Overpayment is refused rather than
 stored as a credit balance, because there is no credit-note concept to settle it.
 Bills are generated from the stored order and state that no GST is computed.
+
+## D16 — One application path, two interfaces
+`application/` holds the use-cases; `api/` is HTTP only and Streamlit keeps
+calling the same services in-process during the transition. The alternative —
+letting the PWA call services directly, or duplicating report logic in the API —
+was rejected because two interfaces would drift. M1 exposes reads only, so the
+boundary can be proven before a single write is reachable over HTTP.
+
+## D17 — FastAPI, read-only first, loopback only
+FastAPI + Pydantic were chosen for typed contracts and a generated OpenAPI
+document, not for fashion: the domain is Python, the schemas are small, and the
+test client needs no server. The API starts before authentication exists, so it
+binds 127.0.0.1, refuses a remote bind without an explicit override, has no write
+method, and says `read-only` in `/health`. Exposing a write or a public bind
+before M2's session and role checks would repeat the exact risk this plan exists
+to remove.
+
+## D18 — Errors and money have one shape
+Every failure is `{"error": {code, message, details, trace_id}}`; a caller never
+parses an HTML error page or a bare `{"detail": ...}`. Money stays integer paise in
+every JSON field and is converted to rupees only in a CSV meant for a human. The
+trace id is generated per request (a client-supplied one is accepted only if it
+looks like an id) and returned in `X-Trace-ID`, so a screenshot of an error can be
+matched to a log line.
+
+## D19 — Migrations own the schema, not import-time SQL
+`CREATE TABLE IF NOT EXISTS` at import worked while there was one schema, but it
+cannot express an upgrade. Schema now lives in numbered files with a checksum
+ledger. Editing an applied file raises instead of leaving two databases that claim
+the same version. A hand-written runner was chosen over Alembic because the SQL is
+small and dialect-explicit, and because M7 must port the same files to PostgreSQL;
+a toolchain can be adopted later without changing the files.
+
+## D20 — Sessions are server-side; the cookie holds a random token
+A signed cookie would be smaller, but revocation and role changes would need extra
+machinery. A session row gives logout, logout-all, expiry and "the membership is
+gone" for free, and stores only a sha256 of the token. Passwords use stdlib scrypt
+so no dependency or paid service is added. The cookie is `HttpOnly`, `SameSite=Lax`
+and `secure=False` only because this build is plain local HTTP; M9 turns that on
+with TLS. There is no default password: the first visit creates the owner account,
+and the endpoint refuses a second setup.
+
+## D21 — The access check is a membership, not a business id
+Every business id now comes from `business_memberships` for the signed-in user.
+The session stores the business it was opened for, but `resolve()` re-reads the
+membership on every request, so removing access takes effect immediately. An order
+from another business returns 404, not 403, because the caller has no right to know
+that the id exists. A role change applies without a re-login for the same reason.
+
+## D22 — Writes are replay-safe before they are exposed
+A mobile client retries on a bad network, so the first write endpoint had to be
+safe to repeat. The key is committed as "in progress" before the operation runs;
+the response is stored after it. Reusing the key with a different body is a 409,
+not a silent second action. The alternative — trusting the client to send once —
+was rejected because a timeout after commit is indistinguishable from a failure.
+Failed operations delete their row so a corrected retry works. A crash between the
+domain commit and the response write leaves an in-progress row; that is a known
+limit, documented rather than hidden, and an outbox is the later fix.
+
+## D23 — Approval keeps its own key
+`core.approval.commit()` already had an idempotency key and a post-commit re-read.
+The HTTP layer derives that key from the request header (`api-<key>`) instead of
+inventing a second protection. A replay at either layer writes nothing, and the
+returned verification is the stored one. This is why an approve replay still says
+`verified: true` without moving stock twice.
+
+## D24 — Permissions are checked in the use-case, not the route
+The route only supplies an `ActorContext`. `prepare_order_for` requires
+`orders.write`; approve/reject/cancel require `orders.approve`; payment requires
+`payments.write`; stock requires `stock.write`. A future PWA, a CLI and the desk
+all hit the same check, and a hidden button can never be the only control. The
+same reason puts the business check before the domain call, so another business's
+order is 404 rather than a confusing 409 from the state machine.
+
+## D25 — The frontend is static HTML, CSS and one ES module — no framework
+
+The M4 prototype had to answer one question: which frontend does M5 build? The
+six tasks are mostly lists, forms, one stepper and a few dialogs. The user is on a
+low-cost phone with a weak connection, and the screens must stay useful when the
+network is gone. The answer is plain static files, served by the existing FastAPI
+in M5, with no build step and no runtime dependency.
+
+Measured on the finished prototype: 17.8 KB gzip in total (HTML 4.2 KB, CSS
+3.9 KB, JS 9.7 KB), zero third-party requests, zero console errors, all six
+tasks completed at 390 px, and a layout check at 320 px and 1280 px with no
+horizontal scroll.
+
+Candidates rejected, with the reason:
+
+* **React** — a build chain, a dependency tree and a component rewrite for screens
+  that are lists and forms. It would not remove any of the DOM work, and it is the
+  exact thing the blueprint's "no React" constraint rules out.
+* **Jinja2 + HTMX** — a good fit for FastAPI and server rendering, and the best
+  choice if the pages were mostly documents. Here the stepper, the dialog sheets,
+  the reminder language switch and the optimistic hold/save need client state, so
+  it would end up with hand-written JS anyway, split across two places.
+* **Svelte** — the strongest alternative. Small output, real components, good
+  offline story. Rejected for M5 because it adds a compiler and a second
+  ecosystem for a one-developer product, and the measured vanilla payload is
+  already far under budget. It is the first candidate if the app grows.
+* **Preact + htm** — 12 KB and no build, but still a component rewrite of a
+  working prototype, and the app has no shared reactive state yet.
+
+The module boundary matters more than the library: `prototype/app.js` has one
+`state` object, `renderX()` functions per screen, and one delegated click handler.
+M5 replaces the sample data in `state` with `fetch('/api/v1/...')` calls and adds
+`manifest.webmanifest` plus a service worker; the screens do not change.
+
+Consequences, stated plainly:
+
+* Manual DOM updates. Keep each render function small and one-way.
+* No component tests. The browser walkthrough is the test; any logic that decides
+  money or stock stays on the server, where 166 tests cover it.
+* The i18n table is hand-written (23 keys). A full catalogue and review is M5 work.
+* No type checking. JSDoc can be added without a build step if the file grows.
+
+Revisit threshold: if `app.js` passes about 1,500 lines, if two screens need live
+shared state, or if a second frontend developer joins, evaluate Svelte before
+adding more handlers. Until then, fewer dependencies is the safer product.

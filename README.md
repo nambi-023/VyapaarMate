@@ -49,6 +49,7 @@ message is ever sent to a customer (replies are drafts you copy).
 | Deterministic decision rules incl. abstain and pack conflicts | **Works** |
 | SQLite persistence, order history, KPIs from the DB | **Works** |
 | Verified approval + idempotency | **Works** — post-commit re-read |
+| Phone-first UX prototype (six core tasks) | **Works as a prototype** — static HTML/CSS/ES modules, sample data, no API; walkthrough in `docs/UX_TEST.md` |
 | Credit / price / cash-only business rules | **Works** — deterministic, reason on every hold |
 | Guardrails and audit trail | **Works** — tested against the strings in the suite |
 | Customer replies in ta / hi / en | **Works as drafts** — templates; nothing is sent |
@@ -59,10 +60,15 @@ message is ever sent to a customer (replies are drafts you copy).
 | Cancel a completed order with stock return | **Works** — verified post-commit |
 | Printable bill per completed order | **Works** — local HTML, not a GST invoice |
 | Sales and exposure reports, CSV exports | **Works** — Reports page |
+| HTTP API v1 (reads and writes) | **Works** — `python -m api`, session cookie + CSRF, `Idempotency-Key` on writes, loopback only |
+| API writes: prepare, approve, reject, cancel, payment, stock | **Works** — role-checked, state-checked, verified approval, replay-safe |
+| Login, sessions and roles | **Works** — scrypt passwords, HttpOnly cookie, CSRF on writes, 7 roles, business memberships |
+| Versioned migrations | **Works** — `python -m database.migrate`, `schema_migrations` with checksums |
 | Voice input (speech-to-text) | **Blocked** — no local engine on PATH, no paid STT authorised. `transcribe()` raises, the UI says so, paste-transcript works |
 | Photo input (OCR) | **Blocked** — same reason, same behaviour |
 | WhatsApp / any real messaging channel | **Blocked** — not connected; replies are copyable drafts |
-| Low-stock thresholds and reorder alerts | Not built |
+| Low-stock thresholds | **Works** — `reorder_level` per SKU, low-stock card on the home screen |
+| Installable PWA (Tamil / English / Hindi, offline draft queue) | **Works** — `http://127.0.0.1:8600/app/`; record in `docs/PWA.md` |
 | Delivery / dispatch tracking | Not built |
 | Multi-location inventory | Not built |
 | Staff roles beyond the seeded owner | Not built |
@@ -86,10 +92,51 @@ cp .env.example .env                           # then set SIE_API_KEY
 Open `http://127.0.0.1:8501/`. The sidebar shows whether SIE is connected, and the
 catalogue/KPIs are read from `data/vyapaarmate.db` (created and seeded on first run).
 
+Database and API:
+
+```bash
+.venv/bin/python -m database.migrate --status   # 0001, 0002 applied
+.venv/bin/python -m api                        # http://127.0.0.1:8600/docs
+```
+
+The phone app is served by the same API at `http://127.0.0.1:8600/app/`. The
+first visit asks for the owner password; later visits sign in. It is a plain
+static client with a service worker, so reload after changing `web/` and bump the
+cache name in `web/sw.js`.
+
+Backup, load check and the readiness gaps are in `docs/M9_READINESS.md`:
+
+```bash
+.venv/bin/python tools/db_backup.py backup --out backups/vm.db
+VM_URL=http://127.0.0.1:8600 VM_EMAIL=... VM_PASSWORD=... tools/loadtest.sh
+```
+
+The M4 UX prototype is a separate static client; no build step:
+
+```bash
+.venv/bin/python -m http.server 8610 --directory prototype   # http://127.0.0.1:8610/
+```
+
+It uses sample stock, customers and orders, and writes nothing. The six-task
+walkthrough, the measurements and the limits are in `docs/UX_TEST.md`; the
+frontend choice is D25 in `docs/DECISIONS.md`. The CSS and JS are separate files,
+so open it through a server (the app's file-preview tool serves only the HTML).
+
+The API binds to loopback. Every business route needs a signed-in session, and
+each write also needs the CSRF token from login plus an `Idempotency-Key` header.
+A repeat with the same key and body returns the stored response and writes
+nothing. A remote bind is refused unless `VM_API_ALLOW_REMOTE=1`. Set
+`VM_DB_PATH` to point a check at another SQLite file.
+
+The first visit to the desk asks you to create the owner account (email
+`owner@local`, a password of at least 8 characters). There is no default
+password. After that, the sign-in form appears and the sidebar shows who is
+signed in and offers **Sign out**.
+
 Tests — fully offline, fake SIE client, sockets blocked:
 
 ```bash
-.venv/bin/python -m pytest -q          # 98 passed
+.venv/bin/python -m pytest -q          # 166 passed
 ```
 
 Benchmark — real SIE calls, writes `benchmarks/reports/report.json`:
@@ -147,8 +194,14 @@ across 10 SKUs is a smoke test, not a product claim.
 ## Repository map
 
 ```
+prototype/             static UX prototype: nine screens, six tasks, sample data
+                       (index.html, app.css, app.js; no dependency, no build)
 app.py                 Streamlit desk: dashboard, new order, catalogue, customers,
                        order history, reports, trust & activity
+api/                   HTTP v1: typed schemas, routes, error shape, trace id
+auth/                  passwords (scrypt), sessions, role matrix, login service
+application/           use-cases both interfaces call (reads, prepare, reports)
+migrations/            numbered SQL files; schema_migrations records checksums
 order_engine.py        prepare_order() — the pipeline; process_order() legacy shim
 matcher.py             match_product() — thin adapter over services/matching
 config.py              thresholds, limits, paths (single source of truth)
@@ -157,13 +210,17 @@ services/              extraction, sie_client, matching, guard, rules, customers
 core/                  state_machine, approval (the only path to COMPLETED)
 database/              connection (schema, WAL), repositories (all SQL)
 data/                  seed, demo customers, aliases, gitignored DB + embedding cache
-tests/                 offline suite (98 tests)
+tests/                 offline suite (166 tests)
 DEVELOPMENT_STATUS.md  requirement matrix: working / partial / blocked / not built
 benchmarks/            dataset, runner, generated reports (gitignored)
-docs/                  ARCHITECTURE.md, DECISIONS.md
+docs/                  ARCHITECTURE.md, DECISIONS.md, AUDIT.md, UX_SPEC.md,
+                       UX_TEST.md, ux/ (walkthrough screenshots)
 ```
 
 ## Known limits
+
+* The UX prototype in `prototype/` is a design tool. It uses sample data, calls no
+  API and saves nothing; every result on it is labelled as a prototype result.
 
 * Extraction understands the numerals and unit words listed in
   `services/extraction.py`; anything outside that table falls back to "quantity not

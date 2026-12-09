@@ -9,12 +9,17 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 import config
 from services.aliases import load_aliases
 from services.customer_service import seed_customers
 from services.matching import pack_of
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def _business(conn: sqlite3.Connection) -> dict:
@@ -34,6 +39,11 @@ def _business(conn: sqlite3.Connection) -> dict:
         conn.commit()
         row = conn.execute("SELECT * FROM businesses WHERE id = ?", (business_id,)).fetchone()
     return {"id": row["id"], "name": row["name"], "type": row["type"], "currency": row["currency"]}
+
+
+# Demo reorder levels. Only written while the column is still null, so a shop's
+# own value is never overwritten by a reseed.
+_DEMO_REORDER = {"P007": 36, "P001": 6, "P008": 12, "P010": 10, "P006": 12}
 
 
 def _products(conn: sqlite3.Connection, business_id: int) -> None:
@@ -57,6 +67,12 @@ def _products(conn: sqlite3.Connection, business_id: int) -> None:
                 int(round(float(product["price"]) * 100)),
                 int(product["stock"]),
             ),
+        )
+    for sku, level in _DEMO_REORDER.items():
+        conn.execute(
+            "UPDATE products SET reorder_level = ? "
+            "WHERE business_id = ? AND sku = ? AND reorder_level IS NULL",
+            (level, business_id, sku),
         )
     conn.commit()
 
@@ -82,9 +98,46 @@ def _aliases(conn: sqlite3.Connection, business_id: int) -> None:
     conn.commit()
 
 
+def _owner_identity(conn: sqlite3.Connection, business_id: int) -> None:
+    """Give the demo owner an email and a membership, never a password.
+
+    The first password is set from the login screen or `python -m auth`, so no
+    default credential exists for anyone to guess. Migration 0002 already
+    backfills an existing database; this covers a fresh seed.
+    """
+    row = conn.execute(
+        "SELECT id, email FROM users WHERE business_id = ? ORDER BY id LIMIT 1",
+        (business_id,),
+    ).fetchone()
+    if row is None:
+        cursor = conn.execute(
+            "INSERT INTO users (business_id, name, role, email, is_active, created_at) "
+            "VALUES (?, 'Owner', 'owner', 'owner@local', 1, ?)",
+            (business_id, _now_iso()),
+        )
+        user_id = int(cursor.lastrowid)
+    else:
+        user_id = int(row["id"])
+        if not row["email"]:
+            conn.execute(
+                "UPDATE users SET email = 'owner@local' WHERE id = ?", (user_id,)
+            )
+    conn.execute(
+        """
+        INSERT INTO business_memberships
+            (user_id, business_id, role, is_default, created_at)
+        VALUES (?, ?, 'owner', 1, ?)
+        ON CONFLICT (user_id, business_id) DO NOTHING
+        """,
+        (user_id, business_id, _now_iso()),
+    )
+    conn.commit()
+
+
 def ensure_seeded(conn: sqlite3.Connection) -> dict:
     business = _business(conn)
     _products(conn, business["id"])
     _aliases(conn, business["id"])
     seed_customers(conn, business["id"])
+    _owner_identity(conn, business["id"])
     return business
