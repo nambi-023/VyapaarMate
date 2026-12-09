@@ -181,20 +181,41 @@ def apply_stock_delta(
     note: str | None = None,
     order_id: int | None = None,
 ) -> dict:
-    """Move stock and write the ledger row. Caller owns the transaction."""
-    row = conn.execute(
+    """Move stock and write the ledger row. Caller owns the transaction.
+
+    The stock change is one conditional UPDATE ... RETURNING, not a read then a
+    write. Two approvals that race therefore cannot both take the last unit: the
+    losing UPDATE matches no row and the caller gets an error. This works on both
+    SQLite (3.35+) and PostgreSQL without a separate lock.
+    """
+    before = conn.execute(
         "SELECT sku, name, stock_qty FROM products WHERE id = ? AND business_id = ?",
         (product_row_id, business_id),
     ).fetchone()
-    if row is None:
+    if before is None:
         raise ValueError(f"Product {product_row_id} is not in this catalogue.")
-    balance = int(row["stock_qty"]) + int(delta)
+
+    balance = before["stock_qty"] + int(delta)
     if balance < 0:
         raise ValueError(
-            f"Cannot remove {-int(delta)} units of {row['sku']}: only "
-            f"{row['stock_qty']} in stock."
+            f"Cannot remove {-int(delta)} units of {before['sku']}: only "
+            f"{before['stock_qty']} in stock."
         )
-    conn.execute("UPDATE products SET stock_qty = ? WHERE id = ?", (balance, product_row_id))
+
+    row = conn.execute(
+        """
+        UPDATE products SET stock_qty = stock_qty + ?
+         WHERE id = ? AND business_id = ? AND stock_qty + ? >= 0
+        RETURNING sku, name, stock_qty
+        """,
+        (int(delta), product_row_id, business_id, int(delta)),
+    ).fetchone()
+    if row is None:
+        raise ValueError(
+            f"Cannot remove {-int(delta)} units of {before['sku']}: only "
+            f"{before['stock_qty']} in stock."
+        )
+    balance = int(row["stock_qty"])
     conn.execute(
         """INSERT INTO stock_movements
              (business_id, product_id, delta, balance_after, reason, order_id, actor, note, created_at)

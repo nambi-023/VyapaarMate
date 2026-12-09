@@ -77,6 +77,17 @@ def commit(
 
     try:
         conn.execute("BEGIN IMMEDIATE")
+        # Claim the order inside the transaction. If a second approval of the same
+        # order arrives at the same moment, only one conditional UPDATE matches a
+        # row; the other raises and rolls back before any stock moves.
+        claimed = conn.execute(
+            "UPDATE orders SET status = status WHERE id = ? AND status = ?",
+            (order_id, order["status"]),
+        ).rowcount
+        if claimed != 1:
+            raise ApprovalError(
+                f"Order {order_id} changed state while it was being approved. Reload and retry."
+            )
 
         expected_stock: dict[str, int] = {}
         for item in order["items"]:
@@ -239,6 +250,14 @@ def cancel(
     expected_stock: dict[str, int] = {}
     try:
         conn.execute("BEGIN IMMEDIATE")
+        claimed = conn.execute(
+            "UPDATE orders SET status = status WHERE id = ? AND status = ?",
+            (order_id, order["status"]),
+        ).rowcount
+        if claimed != 1:
+            raise ApprovalError(
+                f"Order {order_id} changed state while it was being cancelled. Reload and retry."
+            )
         assert_transition(current, CANCELLED)
         for item in order["items"]:
             qty = int(item["approved_qty"] or item["requested_qty"] or 0)

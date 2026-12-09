@@ -93,7 +93,7 @@ def health(conn: sqlite3.Connection = Depends(get_conn)) -> dict:
     return {
         "status": "ok",
         "api_version": config.API_VERSION,
-        "database": "sqlite",
+        "database": getattr(conn, "backend", "sqlite"),
         "mode": "authenticated",
         "business": str(business["name"]) if business else "",
     }

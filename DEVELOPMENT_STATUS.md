@@ -32,7 +32,7 @@ listed.
 | M3 Write endpoints | **Done** | `POST /orders`, approve, reject, cancel, payment, stock; `Idempotency-Key`; role checks; 409 state/idempotency conflicts; two-connection no-oversell test; 166 tests pass |
 | M4 UX spec, prototype, frontend ADR | **Done** | `docs/UX_SPEC.md`; static `prototype/` with six tasks; expert walkthrough in `docs/UX_TEST.md`; 19 screenshots in `docs/ux/`; D25 frontend ADR; no production code changed |
 | M5–M6 PWA | **Done** | `web/` shell, manifest, service worker, offline draft queue; walked through in `docs/PWA.md`; `tests/test_pwa.py` |
-| M7 PostgreSQL | **Blocked** | No server or driver on this machine, and the SQL, row access and migrations are SQLite-specific. Reasons and port plan: `docs/BUILD_HANDOFF.md` |
+| M7 PostgreSQL | **Done** | Dialect wrapper, connection pool, PostgreSQL migrations `0001`–`0004`, atomic stock and order claim; 184 tests pass on both backends plus 5 PostgreSQL race tests. Record: `docs/POSTGRES.md` |
 | M8 Workflow waves W1–W5 | **Not delivered** | Returns (partial), dispatch/delivery, supplies and payables, ageing and period BI remain absent. Gap table in `docs/BUILD_HANDOFF.md` |
 | M9 Production readiness | **Partial** | Backup/restore tool plus drill, login throttle, load check, readiness report in `docs/M9_READINESS.md`. Not production-ready: no HTTPS, monitoring, CI or M7/M8 |
 
@@ -165,6 +165,23 @@ M2 limits, stated plainly:
 Accounting, GST filing, payroll, ERP integration, a chatbot interface and a React
 rewrite are not part of this build. The Streamlit desk is the product surface.
 
+## M7 pass (9 December 2026)
+
+Added `database/dialect.py` (SQLite/PostgreSQL wrapper with `RETURNING id`
+lastrowid, placeholder and function translation, and a connection pool),
+PostgreSQL migrations `0001`–`0004`, backend selection through
+`VM_DATABASE_URL`, atomic `UPDATE ... RETURNING` stock changes, a conditional
+order claim inside approval, 5 PostgreSQL-specific tests and
+`tools/check_schema_parity.py`. Full record and limits: `docs/POSTGRES.md`.
+
+* `pytest -q` → **184 passed** (SQLite).
+* `VM_TEST_DATABASE_URL=... pytest -q` → **184 passed** (real PostgreSQL 16.2,
+  one schema per test, dropped after).
+* `pytest tests/test_postgres.py` → **5 passed**.
+* Schema parity → **14 tables, same columns**.
+* Live API on PostgreSQL → health `postgres`, owner setup, prepare ₹50 order,
+  approve `verified: true`, stock 60 → 58.
+
 ## Test and verification record
 
 * `.venv/bin/python -m pytest -q` → **166 passed** (offline, fake SIE client,
@@ -220,8 +237,11 @@ rewrite are not part of this build. The Streamlit desk is the product surface.
   no write, multi-user or SIE timing measurement.
 * Login throttle: five wrong passwords then a correct one returns 429
   `too_many_attempts` with `retry_after`; covered by test.
-* M7 check: `psql`, `psycopg`, `psycopg2` and Docker are all absent from this
-  machine, so no PostgreSQL backend was built or tested.
+* M7 on 9 December 2026: a real PostgreSQL 16.2 server was started on loopback
+  (bundled test server), the full suite passed on it (184), the 5 PostgreSQL
+  race/migration tests passed, schema parity reported 14 tables with the same
+  columns, and a live API run prepared and approved an order with stock 60 → 58.
+  See `docs/POSTGRES.md`. Earlier blocker text is obsolete.
 * Live Streamlit desk on `127.0.0.1:8501` still serves (HTTP 200). Its screens were
   not re-rendered visually in this pass because no UI code changed.
 * Live dashboard on `127.0.0.1:8501` after this pass:
@@ -268,10 +288,9 @@ only. See `docs/PWA.md`, `docs/M9_READINESS.md` and `docs/BUILD_HANDOFF.md`.
 
 ## Next feasible work, in priority order
 
-1. **M7** — PostgreSQL port (dialect layer, migrations, pool) with the suite on
-   both backends and a per-backend no-oversell test.
-2. **M8** — partial returns, dispatch/delivery, supplier records and payables,
-   credit ageing and period filters, in that order.
+1. **M8 W1** — partial returns, dispatch/delivery, proof of delivery, backorders,
+   COD handling.
+2. **M8 W2–W5** — batches/expiry, suppliers and payables, credit ageing, period BI.
 3. **M9 rest** — HTTPS and secure cookies, log retention, monitoring, CI, and a
    write-path load test with more than one worker.
 4. **M2b (small)** — staff screen: invite a user, assign a role, revoke a

@@ -16,14 +16,30 @@ from __future__ import annotations
 import argparse
 import hashlib
 import re
-import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from config import BASE_DIR
 
 MIGRATIONS_DIR = BASE_DIR / "migrations"
+POSTGRES_MIGRATIONS_DIR = MIGRATIONS_DIR / "postgres"
 FILE_RE = re.compile(r"^(\d{4})_[a-z0-9_]+\.sql$")
+
+
+def _is_postgres(conn: Any) -> bool:
+    return getattr(conn, "backend", "sqlite") == "postgres"
+
+
+def migrations_dir_for(conn: Any) -> Path:
+    """The SQLite files by default, or the PostgreSQL variants.
+
+    Two numbered sets are kept on purpose: SQLite's DDL (AUTOINCREMENT,
+    strftime) is not valid PostgreSQL, and pretending one file serves both would
+    break on the first real server. Checksums are recorded per backend, so the
+    two histories never overwrite each other.
+    """
+    return POSTGRES_MIGRATIONS_DIR if _is_postgres(conn) else MIGRATIONS_DIR
 
 
 class MigrationError(RuntimeError):
@@ -38,7 +54,7 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def ensure_table(conn: sqlite3.Connection) -> None:
+def ensure_table(conn: Any) -> None:
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -52,7 +68,7 @@ def ensure_table(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
-def applied(conn: sqlite3.Connection) -> dict[str, dict]:
+def applied(conn: Any) -> dict[str, dict]:
     ensure_table(conn)
     rows = conn.execute(
         "SELECT version, filename, checksum, applied_at FROM schema_migrations"
@@ -73,7 +89,7 @@ def available(migrations_dir: Path | None = None) -> list[Path]:
 
 
 def pending(
-    conn: sqlite3.Connection, migrations_dir: Path | None = None
+    conn: Any, migrations_dir: Path | None = None
 ) -> list[Path]:
     done = applied(conn)
     return [
@@ -84,7 +100,7 @@ def pending(
 
 
 def migrate(
-    conn: sqlite3.Connection,
+    conn: Any,
     *,
     to_version: str | None = None,
     migrations_dir: Path | None = None,
@@ -92,8 +108,9 @@ def migrate(
     """Apply pending migrations and return the rows that ran."""
     done = applied(conn)
     ran: list[dict] = []
+    directory = migrations_dir or migrations_dir_for(conn)
 
-    for path in available(migrations_dir):
+    for path in available(directory):
         match = FILE_RE.match(path.name)
         assert match is not None  # available() filtered
         version = match.group(1)
@@ -113,9 +130,13 @@ def migrate(
             continue
 
         try:
-            # BEGIN inside the script keeps the whole file and its bookkeeping
-            # row in one transaction; SQLite DDL is transactional.
-            conn.executescript("BEGIN;\n" + text)
+            # SQLite opens an explicit transaction; PostgreSQL is already inside
+            # one, because psycopg starts it before the first statement. Both
+            # commit the schema change and its bookkeeping row together.
+            if _is_postgres(conn):
+                conn.executescript(text)
+            else:
+                conn.executescript("BEGIN;\n" + text)
             conn.execute(
                 "INSERT INTO schema_migrations (version, filename, checksum, applied_at) "
                 "VALUES (?, ?, ?, ?)",
@@ -133,15 +154,15 @@ def migrate(
     return ran
 
 
-def current_version(conn: sqlite3.Connection) -> str | None:
+def current_version(conn: Any) -> str | None:
     versions = sorted(applied(conn))
     return versions[-1] if versions else None
 
 
-def status(conn: sqlite3.Connection) -> list[dict]:
+def status(conn: Any) -> list[dict]:
     done = applied(conn)
     rows: list[dict] = []
-    for path in available():
+    for path in available(migrations_dir_for(conn)):
         version = FILE_RE.match(path.name).group(1)  # type: ignore[union-attr]
         rows.append(
             {
@@ -159,10 +180,15 @@ def main(argv: list[str] | None = None) -> int:
     from database.connection import connect
 
     parser = argparse.ArgumentParser(description="Apply VyapaarMate migrations.")
-    parser.add_argument("--db", default=str(DB_PATH), help="SQLite database path")
+    parser.add_argument(
+        "--db",
+        default=None,
+        help="SQLite path or postgresql:// URL (default: VM_DATABASE_URL or data/vyapaarmate.db)",
+    )
     parser.add_argument("--status", action="store_true", help="show status only")
     args = parser.parse_args(argv)
 
+    # None lets connect() choose VM_DATABASE_URL, then the SQLite default.
     conn = connect(args.db)
     try:
         if args.status:
@@ -176,7 +202,7 @@ def main(argv: list[str] | None = None) -> int:
             print("No pending migrations.")
         for row in ran:
             print(f"applied {row['version']}  {row['filename']}")
-        print(f"current version: {current_version(conn)}")
+        print(f"current version: {current_version(conn)} ({conn.backend})")
         return 0
     finally:
         conn.close()

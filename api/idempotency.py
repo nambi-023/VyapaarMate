@@ -20,9 +20,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import sqlite3
 import threading
 import uuid
+from typing import Any
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -92,7 +92,7 @@ def _check(row: dict, digest: str) -> JSONResponse:
 def run(
     *,
     request: Request,
-    conn: sqlite3.Connection,
+    conn: Any,
     ctx: ActorContext,
     payload: dict,
     status_code: int,
@@ -123,7 +123,7 @@ def run(
                 created_at=repositories.now_iso(),
             )
             conn.commit()
-        except sqlite3.IntegrityError:
+        except conn.integrity_errors:
             conn.rollback()
             existing = repositories.idempotency_get(conn, ctx.business_id, key)
             if existing is None:

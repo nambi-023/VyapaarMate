@@ -67,9 +67,23 @@ assert sie_sdk.SIEClient.encode is fake_encode, "fake SIE client failed to insta
 
 @pytest.fixture(autouse=True)
 def _no_network(monkeypatch):
+    """Block real network access, but allow loopback.
+
+    Windows asyncio's proactor loop needs a loopback socketpair to start an
+    event loop, and Starlette's TestClient needs that loop. Allowing only
+    127.0.0.1 / ::1 keeps the guarantee that no test reaches the real SIE API
+    or any other host, which is what this guard exists for.
+    """
+    loopback = {"127.0.0.1", "::1", "localhost"}
+
     def blocked(*args, **kwargs):  # noqa: ANN001, ARG001
+        address = args[1] if len(args) > 1 else None
+        host = address[0] if isinstance(address, tuple) and address else None
+        if host in loopback:
+            return _real_connect(*args, **kwargs)
         raise RuntimeError("network access is blocked during tests")
 
+    _real_connect = socket.socket.connect
     monkeypatch.setattr(socket.socket, "connect", blocked, raising=True)
     monkeypatch.setattr(socket.socket, "connect_ex", blocked, raising=True)
     yield
@@ -77,9 +91,41 @@ def _no_network(monkeypatch):
 
 @pytest.fixture
 def db(tmp_path):
-    """A fresh seeded database for each test."""
+    """A fresh seeded database for each test.
+
+    `VM_TEST_DATABASE_URL=postgresql://...` runs every test that uses this fixture
+    against a real PostgreSQL server. Each test gets its own schema, which is
+    dropped afterwards, so tests stay isolated and never touch a shared database.
+    """
     from data.seed import ensure_seeded
     from database.connection import connect, init_db
+
+    url = os.environ.get("VM_TEST_DATABASE_URL")
+    if url:
+        import uuid
+
+        from database.dialect import connect_postgres
+
+        schema = "vmtest_" + uuid.uuid4().hex[:10]
+        admin = connect_postgres(url)
+        admin.execute(f"CREATE SCHEMA {schema}")
+        admin.commit()
+        admin.close()
+
+        conn = connect_postgres(url)
+        conn.execute(f"SET search_path TO {schema}")
+        conn.commit()
+        try:
+            init_db(conn)
+            business = ensure_seeded(conn)
+            yield conn, business
+        finally:
+            conn.close()
+            cleanup = connect_postgres(url)
+            cleanup.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+            cleanup.commit()
+            cleanup.close()
+        return
 
     conn = connect(tmp_path / "test.db")
     init_db(conn)

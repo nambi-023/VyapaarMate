@@ -1,48 +1,62 @@
-"""SQLite connection.
+"""Database connections for SQLite (default) and PostgreSQL (M7).
 
-One file database, WAL mode, foreign keys on. Money is stored as integer paise in
-`*_minor` columns; quantities as integers. Every business-owned row carries a
-`business_id` and application queries filter on it.
+One backend is chosen at start: `VM_DATABASE_URL` (or an explicit argument) that
+starts with `postgresql://` selects PostgreSQL; anything else is a SQLite file.
+Money is stored as integer paise in `*_minor` columns; quantities as integers.
 
-The schema is no longer built by a constant in this module. `init_db()` applies
-the versioned SQL files in `migrations/`, so a fresh database and an existing
-prototype database reach the same schema through the same path. SQLite is right
-for a single-instance prototype, not a claim of unlimited concurrency; that limit
-is stated in docs/ARCHITECTURE.md.
+`init_db()` applies the versioned migrations for the chosen backend, so a fresh
+database and an existing prototype reach the same schema by one path.
 """
 
 from __future__ import annotations
 
-import sqlite3
+import os
 from pathlib import Path
 
 from config import DB_PATH
+from database.dialect import (
+    Database,
+    connect_postgres,
+    connect_sqlite,
+    is_postgres_target,
+    pool_for,
+)
 
-_CACHE: dict[str, sqlite3.Connection] = {}
-
-
-def connect(db_path: Path | str = DB_PATH) -> sqlite3.Connection:
-    path = Path(db_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA foreign_keys = ON")
-    # Wait for a writer instead of failing immediately when two processes write.
-    conn.execute("PRAGMA busy_timeout = 5000")
-    return conn
+_CACHE: dict[str, Database] = {}
 
 
-def init_db(conn: sqlite3.Connection) -> None:
+def database_url() -> str | None:
+    """The configured PostgreSQL URL, if any."""
+    url = os.environ.get("VM_DATABASE_URL", "").strip()
+    return url or None
+
+
+def connect(target: Path | str | None = None) -> Database:
+    """Open a new connection. A postgres URL selects PostgreSQL."""
+    if target is None:
+        url = database_url()
+        if url:
+            return connect_postgres(url)
+        target = DB_PATH
+    if is_postgres_target(target):
+        return connect_postgres(str(target))
+    return connect_sqlite(target)
+
+
+def init_db(conn: Database) -> None:
     """Bring the database to the latest migration. Safe to call repeatedly."""
     from database.migrate import migrate
 
     migrate(conn)
 
 
-def get_connection(db_path: Path | str = DB_PATH) -> sqlite3.Connection:
+def get_connection(db_path: Path | str | None = None) -> Database:
     """Process-wide connection for the dashboard/API (schema ensured once)."""
-    key = str(Path(db_path))
+    if db_path is None:
+        url = database_url()
+        key = url or str(Path(DB_PATH))
+    else:
+        key = str(db_path)
     if key not in _CACHE:
         conn = connect(db_path)
         init_db(conn)
@@ -50,7 +64,30 @@ def get_connection(db_path: Path | str = DB_PATH) -> sqlite3.Connection:
     return _CACHE[key]
 
 
+def acquire_connection() -> Database:
+    """A connection for one HTTP request.
+
+    PostgreSQL takes one from the pool, so requests do not queue behind one
+    connection. SQLite keeps the single shared connection; the API serialises it
+    with the lock in `api/deps.py`.
+    """
+    url = database_url()
+    if url:
+        conn = pool_for(url).acquire()
+        return conn
+    return get_connection()
+
+
+def release_connection(conn: Database) -> None:
+    url = database_url()
+    if url and conn.backend == "postgres":
+        pool_for(url).release(conn)
+
+
 def reset_cache() -> None:
     for conn in _CACHE.values():
-        conn.close()
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001 - already closed
+            pass
     _CACHE.clear()

@@ -10,6 +10,10 @@ fastapi==0.128.0
 pydantic==2.14.4
 uvicorn==0.40.0
 
+# PostgreSQL support (M7). Only needed when VM_DATABASE_URL is a
+# postgresql:// URL; SQLite stays the zero-install default.
+psycopg[binary]==3.3.10
+
 # Test-only dependency (added in S0 T0.2). Not needed to run the app.
 pytest==9.2.0
 # TestClient transport for the API tests.

@@ -6,8 +6,8 @@ shop's catalogue with Superlinked SIE, checked against stock and credit, and hel
 for the owner's approval. Nothing moves stock until a human says yes, and what was
 committed is read back from the database to prove it.
 
-Streamlit + Python + SQLite + Superlinked SIE. No React, no paid services, no
-message is ever sent to a customer (replies are drafts you copy).
+Streamlit + Python + SQLite (or PostgreSQL) + Superlinked SIE. No React, no paid
+services, no message is ever sent to a customer (replies are drafts you copy).
 
 ---
 
@@ -48,6 +48,7 @@ message is ever sent to a customer (replies are drafts you copy).
 | SIE retrieval with evidence per line | **Works** — real API, cached, latency shown |
 | Deterministic decision rules incl. abstain and pack conflicts | **Works** |
 | SQLite persistence, order history, KPIs from the DB | **Works** |
+| PostgreSQL backend with its own migrations and a connection pool (M7) | **Works** — `VM_DATABASE_URL`; 184 tests pass on both engines; `docs/POSTGRES.md` |
 | Verified approval + idempotency | **Works** — post-commit re-read |
 | Phone-first UX prototype (six core tasks) | **Works as a prototype** — static HTML/CSS/ES modules, sample data, no API; walkthrough in `docs/UX_TEST.md` |
 | Credit / price / cash-only business rules | **Works** — deterministic, reason on every hold |

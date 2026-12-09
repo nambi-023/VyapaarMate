@@ -77,7 +77,8 @@ def test_health_is_public(anon_client):
     body = response.json()
     assert body["status"] == "ok"
     assert body["mode"] == "authenticated"
-    assert body["database"] == "sqlite"
+    # The backend is reported honestly; the same suite runs on both engines.
+    assert body["database"] in {"sqlite", "postgres"}
     assert TRACE.fullmatch(response.headers["X-Trace-ID"])
 
 

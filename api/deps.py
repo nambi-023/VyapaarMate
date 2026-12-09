@@ -8,8 +8,8 @@ business id from the client.
 from __future__ import annotations
 
 import hmac
-import sqlite3
 import threading
+from typing import Any
 
 from fastapi import Depends, Request
 
@@ -17,26 +17,35 @@ from application.context import ActorContext
 from application.errors import Forbidden, Unauthorized
 from auth import service as auth_service
 from auth.service import SessionContext
-from database.connection import get_connection
+from database.connection import (
+    acquire_connection,
+    database_url,
+    get_connection,
+    release_connection,
+)
 
 SESSION_COOKIE = "vm_session"
 SESSION_MAX_AGE = auth_service.SESSION_HOURS * 3600
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
-# The API shares one SQLite connection across request threads (check_same_thread
-# is off). Concurrent statements on one connection can interleave a rollback with
-# another request's read, which showed up as a spurious 401 when the PWA loaded
-# six reads at once. One re-entrant lock per request serializes database access,
-# which is the honest limit of a single-file database. A connection pool or
-# PostgreSQL removes this limit later; it is not hidden.
-# A plain Lock, not an RLock: FastAPI may enter and exit a sync generator
-# dependency in different worker threads, and an RLock cannot be released by a
-# thread that did not acquire it. A plain Lock can.
+# SQLite keeps one process-wide connection, so requests take a lock around it
+# (see the note in database/connection.py). PostgreSQL uses a real pool: each
+# request checks out its own connection, so reads and writes no longer queue
+# behind one thread. A plain Lock, not an RLock: FastAPI may enter and exit a
+# sync generator dependency in different worker threads.
 _CONN_LOCK = threading.Lock()
 
 
 def get_conn():
+    if database_url():
+        conn = acquire_connection()
+        try:
+            yield conn
+        finally:
+            release_connection(conn)
+        return
+
     _CONN_LOCK.acquire()
     try:
         yield get_connection()
@@ -46,7 +55,7 @@ def get_conn():
 
 def get_session(
     request: Request,
-    conn: sqlite3.Connection = Depends(get_conn),
+    conn: Any = Depends(get_conn),
 ) -> SessionContext:
     session = auth_service.resolve(conn, request.cookies.get(SESSION_COOKIE))
     if session is None:

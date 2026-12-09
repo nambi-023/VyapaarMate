@@ -5,10 +5,10 @@ what was measured, and what still blocks a production claim.
 
 ## Verdict
 
-**VyapaarMate is not production-ready.** The M5–M6 application works and is
-tested, but M7 (PostgreSQL) and M8 (W1–W5 workflow waves) are not delivered, and
-several operational items below are still missing. Details are in
-`docs/BUILD_HANDOFF.md` and `DEVELOPMENT_STATUS.md`.
+**VyapaarMate is not production-ready.** The M5–M7 application works and is
+tested, but M8 (W1–W5 workflow waves) is not delivered, and several operational
+items below are still missing. Details are in `docs/BUILD_HANDOFF.md` and
+`DEVELOPMENT_STATUS.md`.
 
 ## Done in this pass
 
@@ -111,11 +111,9 @@ monitoring and a tested restore procedure on the target host.
 
 ## Still blocking a production claim
 
-1. **M7 PostgreSQL is not implemented.** No driver and no server are installed
-   here (`psql`, `psycopg`, `psycopg2`, Docker: all absent), and the code is
-   SQLite-specific: `?` placeholders, `sqlite3.Row`, `PRAGMA`, `lastrowid`,
-   `IFNULL`, `substr`, and SQLite DDL in `migrations/`. A real port is a design
-   change, not a configuration flag.
+1. **M7 is done, not production-operated.** PostgreSQL support, migrations, a
+   pool and race tests exist (`docs/POSTGRES.md`), but there is no TLS setup, no
+   failover, no PostgreSQL backup tool and no multi-worker load test.
 2. **M8 W1–W5 are not delivered.** Returns (partial), dispatch/delivery, supplier
    records and payables, credit ageing and statements, and period BI are absent.
    The PWA names Suppliers and Delivery as "Not in this build" rather than

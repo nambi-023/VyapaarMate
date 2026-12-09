@@ -9,7 +9,7 @@ uncommitted in the working tree; nothing was discarded.
 | --- | --- | --- |
 | M5 PWA + auth + Ask/approve + 3 languages | **Delivered and walked through** | `web/`, `api/main.py`, `docs/PWA.md` |
 | M6 Inventory, customers, reports, settings, offline draft queue | **Delivered and walked through** | `web/app.js`, `docs/PWA.md` |
-| M7 PostgreSQL with SQLite compatibility and concurrency tests | **Blocked** | see below |
+| M7 PostgreSQL with SQLite compatibility and concurrency tests | **Delivered** | `database/dialect.py`, `migrations/postgres/`, `docs/POSTGRES.md` |
 | M8 W1–W5 workflow waves | **Not delivered** | see below |
 | M9 Production readiness | **Partial** | `docs/M9_READINESS.md` |
 
