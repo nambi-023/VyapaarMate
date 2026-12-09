@@ -77,7 +77,7 @@ Defects found in this walkthrough, all fixed before this record:
 ## M8 W1 addition: Delivery and returns
 
 The Delivery screen is live (it was an honest placeholder before). The shell cache
-is now `vm-shell-v17`. On a completed order the sheet offers **Dispatch** and
+is now `vm-shell-v18`. On a completed order the sheet offers **Dispatch** and
 **Record return**.
 
 Checked on a throwaway database (`VM_DB_PATH=/tmp/vm_w1.db`, API on 8604) at one
@@ -139,7 +139,7 @@ JavaScript, so the app keeps its no-framework, no-build rule (decision D25).
 * All repeated motion uses `transform` and `opacity` only. The existing
   `prefers-reduced-motion` rule still turns every animation off.
 
-Shell cache: `vm-shell-v17`.
+Shell cache: `vm-shell-v18`.
 
 ## Sign-in splash (9 December 2026)
 
@@ -161,4 +161,21 @@ splash clears. If the user asks for reduced motion, the whole sequence is skippe
 and the dashboard appears at once. `enterAppWithSplash()` uses `async/await` over
 a small `wait(ms)` promise so the order is easy to read.
 
-Shell cache: `vm-shell-v17`.
+Shell cache: `vm-shell-v18`.
+
+## Full-width shell (9 December 2026)
+
+The desktop shell was capped at 1040px and centered. On a 1280px screen that
+left a 120px gap between the window edge and the sidebar, which read as a stray
+beige strip. The shell now fills the window; only the reading column keeps a
+760px cap.
+
+* `.shell` has no max-width and no auto margin.
+* The sidebar has no left padding. Its content (brand, icons, footer) aligns at
+  24px, and each nav button starts 12px from the edge so its hover and active
+  background keeps a soft inset.
+* The green active bar sits at `left: 1px`, flush with the window edge.
+* Below 900px the sidebar is still hidden, the tab bar spans the window, and the
+  reading column keeps 16px side padding. No horizontal scroll at 390px.
+
+Shell cache: `vm-shell-v18`.
