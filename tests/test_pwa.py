@@ -172,3 +172,12 @@ def test_order_list_keeps_the_customer_name(client, monkeypatch):
 
     assert row["customer"] is not None
     assert row["customer"]["key"] == "C001"
+
+
+def test_variable_font_is_served_with_a_font_type(anon_client):
+    # Windows registry entries can make StaticFiles answer text/plain, which
+    # blocks @font-face. api.main adds the type explicitly.
+    response = anon_client.get("/app/fonts/InterVariable.woff2")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("font/woff2")

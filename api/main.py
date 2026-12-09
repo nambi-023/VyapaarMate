@@ -13,6 +13,8 @@ import uuid
 
 from pathlib import Path
 
+import mimetypes
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -173,5 +175,7 @@ app.include_router(router)
 # The PWA is plain static files. It calls the same /api/v1 under its own origin,
 # so the session cookie and the CSRF header work without CORS.
 WEB_DIR = Path(config.BASE_DIR) / "web"
+# Windows can map .woff2 to text/plain in the registry, which breaks @font-face.
+mimetypes.add_type("font/woff2", ".woff2")
 if WEB_DIR.is_dir():
     app.mount("/app", StaticFiles(directory=WEB_DIR, html=True), name="web")

@@ -1,11 +1,12 @@
 /* VyapaarMate service worker: cache the shell, never cache API answers. */
-const CACHE = "vm-shell-v18";
+const CACHE = "vm-shell-v19";
 const SHELL = [
   "./",
   "./index.html",
   "./app.css",
   "./app.js",
   "./manifest.webmanifest",
+  "./fonts/InterVariable.woff2",
   "./icon-192.png",
   "./icon-512.png",
   "./icon-maskable-512.png",

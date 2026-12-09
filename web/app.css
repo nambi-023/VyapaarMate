@@ -32,7 +32,7 @@ h2 { font-size: 1.15rem; line-height: 1.25; }
 h3 { font-size: 1rem; }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
-:focus-visible { outline: 3px solid #176b9c; outline-offset: 2px; border-radius: 6px; }
+:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(11, 107, 79, .22); border-radius: 8px; }
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
@@ -584,3 +584,90 @@ dialog[open] { animation: vm-sheet-in .32s var(--ease-out); }
   from { transform: translateY(20px); opacity: 0; }
   to { transform: none; opacity: 1; }
 }
+
+/* ============================================================================
+   Global polish: self-hosted type, grain, light, scrollbars, focus, depth.
+   ========================================================================== */
+@font-face {
+  font-family: "Inter";
+  src: url("./fonts/InterVariable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --font: "Inter", "Segoe UI Variable", system-ui, -apple-system, "Noto Sans",
+          "Noto Sans Tamil", "Noto Sans Devanagari", sans-serif;
+  --line: rgba(20, 32, 28, .075);
+
+  /* Three shadow levels plus one tighter pop for floating layers. */
+  --shadow-sm: 0 1px 2px rgba(20, 32, 28, .05), 0 1px 1px rgba(20, 32, 28, .03);
+  --shadow-md: 0 4px 20px -2px rgba(20, 32, 28, .05), 0 2px 8px -1px rgba(20, 32, 28, .02);
+  --shadow-lg: 0 24px 48px -16px rgba(20, 32, 28, .16), 0 8px 20px -8px rgba(20, 32, 28, .05);
+  --shadow-pop: 0 10px 24px -8px rgba(20, 32, 28, .2), 0 2px 6px -1px rgba(20, 32, 28, .07);
+  --shadow: var(--shadow-md);
+  --shadow-soft: var(--shadow-md);
+  --shadow-float: var(--shadow-lg);
+}
+
+html { background: var(--bg); }
+
+body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-optical-sizing: auto;
+  font-feature-settings: "cv11", "ss01";
+  background:
+    radial-gradient(120% 80% at 0% 0%, #fffdf8 0%, rgba(255, 253, 248, 0) 55%),
+    var(--bg);
+  background-repeat: no-repeat;
+}
+
+h1, h2, h3 { font-optical-sizing: auto; }
+p, li, label, td, .lede, .muted { letter-spacing: 0; }
+
+/* Film grain. One fixed layer, very low opacity, never blocks a click. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  pointer-events: none;
+  opacity: .035;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+  background-size: 160px 160px;
+  background-repeat: repeat;
+}
+
+/* Scrollbars: thin, quiet, visible only while the page is hovered. */
+html { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+html:hover { scrollbar-color: rgba(20, 32, 28, .22) transparent; }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: transparent; border-radius: 999px; }
+html:hover ::-webkit-scrollbar-thumb { background: rgba(20, 32, 28, .2); }
+::-webkit-scrollbar-thumb:hover { background: rgba(20, 32, 28, .34); }
+
+::selection { background: #e0f2e9; color: #1a1a1a; }
+
+/* Focus: no browser outline, one soft green ring. */
+:focus { outline: none; }
+:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(11, 107, 79, .22);
+}
+input:focus-visible, textarea:focus-visible, select:focus-visible {
+  box-shadow: 0 0 0 3px rgba(11, 107, 79, .18), 0 0 0 1px rgba(11, 107, 79, .45);
+}
+
+/* Floating layers get the tighter shadow, cards keep the wide one. */
+dialog { box-shadow: var(--shadow-pop); }
+.toast {
+  position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom));
+  transform: translateX(-50%); z-index: 70;
+  margin: 0; padding: 10px 16px; border-radius: 999px;
+  background: var(--ink); color: #fff; font-size: .88rem; font-weight: 600;
+  box-shadow: var(--shadow-pop);
+}
+@media (min-width: 900px) { .toast { bottom: 24px; } }

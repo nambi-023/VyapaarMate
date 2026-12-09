@@ -179,3 +179,25 @@ beige strip. The shell now fills the window; only the reading column keeps a
   reading column keeps 16px side padding. No horizontal scroll at 390px.
 
 Shell cache: `vm-shell-v18`.
+
+## Global polish (9 December 2026)
+
+* **Type:** Inter Variable is self-hosted at `web/fonts/InterVariable.woff2`
+  (344 KB, OFL) and precached, so offline use keeps the same face. The display
+  serif stays for brand headings. Text smoothing is on and headings keep
+  `-0.03em` tracking.
+* **Texture:** `body::before` lays a fixed SVG fractal-noise grain at 0.035
+  opacity, `pointer-events: none`, `z-index: 9999`. The page background has a
+  soft radial light from the top left instead of a flat fill.
+* **Scrollbars:** 6px, transparent track, thumb fades in while the page is
+  hovered. Thin scrollbars in Firefox too.
+* **Selection:** light brand green (`#e0f2e9`) with near-black text.
+* **Focus:** no browser outline; one soft green `box-shadow` ring on
+  `:focus-visible`.
+* **Depth:** `--shadow-sm`, `--shadow-md`, `--shadow-lg` and `--shadow-pop`.
+  Cards use md, hover uses lg, dialogs and the toast use pop. Borders moved to
+  `rgba(20, 32, 28, .075)`.
+* The toast, which had no styles before, is now a floating ink pill.
+
+Shell cache: `vm-shell-v19`. The API sets `font/woff2` explicitly because
+Windows can report `text/plain` for that extension.
