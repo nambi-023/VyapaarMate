@@ -76,8 +76,8 @@ def _set_cookie(response: Response, token: str) -> None:
         max_age=SESSION_MAX_AGE,
         httponly=True,
         samesite="lax",
-        # Local HTTP only. Set True behind TLS, which M9 adds.
-        secure=False,
+        # Off for local HTTP. Set VM_SECURE_COOKIES=1 behind TLS (M9).
+        secure=config.secure_cookies(),
         path="/",
     )
 

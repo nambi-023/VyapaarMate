@@ -109,6 +109,27 @@ For anything beyond one trusted machine you still need: TLS termination, a
 secret manager, a real database (M7), a process supervisor, log retention,
 monitoring and a tested restore procedure on the target host.
 
+## Hardening added on 9 December 2026 (M9 partial)
+
+* **Security headers** on every API and shell response: `X-Content-Type-Options:
+  nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, a strict
+  same-origin `Content-Security-Policy` (no third-party script, frame or connect)
+  and `Permissions-Policy` denying camera, microphone and geolocation.
+* **Secure cookie switch**: `VM_SECURE_COOKIES=1` adds the `Secure` flag to the
+  session cookie. It stays off by default because the documented setup is local
+  HTTP. A deployment behind TLS must set it.
+* Tests: `tests/test_security.py` (3 tests) checks the headers on `/api/v1/health`
+  and `/app/`, the cookie's `HttpOnly`/`SameSite` flags without the switch, and
+  the `Secure` flag with it.
+* Browser check after the change: reloaded the PWA on a signed-in session. The
+  shell, CSS, module, and every API read returned 200 and the console stayed
+  clean, so the CSP does not block the app.
+
+Still missing for M9: HTTPS termination, HSTS, PostgreSQL backup and restore,
+log rotation and shipping, metrics and alerting, CI, multi-worker write load,
+real-device and screen-reader testing, and a native-speaker review of Tamil and
+Hindi. **Not production-ready.**
+
 ## Still blocking a production claim
 
 1. **M7 is done, not production-operated.** PostgreSQL support, migrations, a

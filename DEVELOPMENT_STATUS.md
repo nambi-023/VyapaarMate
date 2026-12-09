@@ -34,7 +34,7 @@ listed.
 | M5–M6 PWA | **Done** | `web/` shell, manifest, service worker, offline draft queue; walked through in `docs/PWA.md`; `tests/test_pwa.py` |
 | M7 PostgreSQL | **Done** | Dialect wrapper, connection pool, PostgreSQL migrations `0001`–`0004`, atomic stock and order claim; 184 tests pass on both backends plus 5 PostgreSQL race tests. Record: `docs/POSTGRES.md` |
 | M8 Workflow waves W1–W5 | **W1 complete, W2–W5 open** | W1 returns, dispatch, POD, partial delivery/backorder, swaps and COD in `docs/WORKFLOWS_W1.md`; 25 new tests. Batches/expiry, suppliers/payables, ageing and period BI are still absent |
-| M9 Production readiness | **Partial** | Backup/restore tool plus drill, login throttle, load check, readiness report in `docs/M9_READINESS.md`. Not production-ready: no HTTPS, monitoring, CI or M7/M8 |
+| M9 Production readiness | **Partial** | Backup/restore, login throttle, load check, security headers, secure-cookie switch, readiness report in `docs/M9_READINESS.md`. Not production-ready: no HTTPS, monitoring, CI, PostgreSQL backup or native-speaker review |
 
 M1 detail: the API binds loopback only. M2 adds the session and role checks, so a
 business route without a cookie returns 401. `GET /capabilities` and `/health` stay

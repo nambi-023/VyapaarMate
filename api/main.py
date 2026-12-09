@@ -139,6 +139,30 @@ async def unhandled_handler(request: Request, exc: Exception) -> JSONResponse:
     )
 
 
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """Conservative headers for a same-origin app that serves its own shell.
+
+    The CSP allows the inline styles the shell already uses and the SVG sprite;
+    it blocks third-party scripts, frames and any request to another origin. No
+    CDN or analytics is loaded, so a strict policy costs nothing.
+    """
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+        "script-src 'self'; connect-src 'self'; font-src 'self'; "
+        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    )
+    response.headers.setdefault(
+        "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+    )
+    return response
+
+
 @app.get("/", include_in_schema=False)
 def root() -> RedirectResponse:
     return RedirectResponse("/app/")
