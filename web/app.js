@@ -147,7 +147,7 @@ function tf(key, vars, fallback) {
 
 const STATUS = {
   AWAITING_APPROVAL: ["Needs approval", "amber"],
-  NEEDS_CLARIFICATION: ["Needs answer", ""],
+  NEEDS_CLARIFICATION: ["Needs answer", "needs-answer"],
   ON_HOLD: ["On hold", "red"],
   COMPLETED: ["Completed", "green"],
   REJECTED: ["Rejected", ""],
@@ -173,6 +173,8 @@ const state = {
   capabilities: null,
   authMode: "login",
   queue: readQueue(),
+  homeAnimated: false,
+  motionReady: false,
 };
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -375,6 +377,8 @@ function showAuth(mode = "login") {
   syncAuthMode({ setup_required: mode === "setup" });
   document.title = mode === "setup" ? "VyapaarMate — setup" : "VyapaarMate — sign in";
   $("#auth-form input[name=email]").focus();
+  initLangPills();
+  requestAnimationFrame(positionLangPills);
 }
 
 function showApp() {
@@ -384,6 +388,7 @@ function showApp() {
   const business = state.me?.business?.name || "this shop";
   $("#side-sub").textContent = business;
   $("#side-foot").textContent = `${greeted} · ${state.me?.business?.role || ""}`;
+  initMotion();
 }
 
 async function submitAuth(event) {
@@ -457,6 +462,7 @@ function setLang(lang) {
     button.setAttribute("aria-pressed", on ? "true" : "false");
   });
   $("#lang-chip").textContent = state.lang.toUpperCase();
+  positionLangPills();
   setTitle();
   renderAll();
 }
@@ -472,6 +478,114 @@ function syncNav() {
   $$(".nav-btn, .tab").forEach((el) => {
     if (el.dataset.go === state.view) el.setAttribute("aria-current", "page");
     else el.removeAttribute("aria-current");
+  });
+  moveNavIndicator();
+}
+
+/* ------------------------------------------------------------------- motion */
+function reducedMotion() {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+// One green pill that slides between sidebar tabs instead of snapping.
+function initNavIndicator() {
+  const nav = $(".side-nav");
+  if (!nav || nav.querySelector(".nav-indicator")) return;
+  const pill = document.createElement("span");
+  pill.className = "nav-indicator";
+  pill.setAttribute("aria-hidden", "true");
+  nav.append(pill);
+  moveNavIndicator();
+}
+
+function moveNavIndicator() {
+  const nav = $(".side-nav");
+  const pill = nav?.querySelector(".nav-indicator");
+  const active = nav?.querySelector('.nav-btn[aria-current="page"]');
+  if (!pill) return;
+  if (!active || !nav.offsetWidth) { pill.style.opacity = "0"; return; }
+  pill.style.opacity = "1";
+  pill.style.transform = `translateY(${active.offsetTop + (active.offsetHeight - 28) / 2}px)`;
+}
+
+// The language switch also uses one pill, measured from the pressed chip.
+function initLangPills() {
+  $$(".lang-row").forEach((row) => {
+    if (!row.querySelector("[data-lang]")) return;
+    row.classList.add("lang-switch");
+    if (row.querySelector(".lang-pill")) return;
+    const pill = document.createElement("span");
+    pill.className = "lang-pill";
+    pill.setAttribute("aria-hidden", "true");
+    row.prepend(pill);
+  });
+  positionLangPills();
+}
+
+function positionLangPills() {
+  $$(".lang-row.lang-switch").forEach((row) => {
+    const pill = row.querySelector(".lang-pill");
+    const active = row.querySelector('[data-lang][aria-checked="true"], [data-lang][aria-pressed="true"]');
+    if (!pill || !active || !active.offsetWidth) return;
+    pill.style.width = `${active.offsetWidth}px`;
+    pill.style.height = `${active.offsetHeight}px`;
+    pill.style.transform = `translate(${active.offsetLeft}px, ${active.offsetTop}px)`;
+    pill.style.opacity = "1";
+  });
+}
+
+function initMotion() {
+  initNavIndicator();
+  initLangPills();
+  moveNavIndicator();
+  if (state.motionReady) return;
+  state.motionReady = true;
+  window.addEventListener("resize", () => { moveNavIndicator(); positionLangPills(); }, { passive: true });
+}
+
+// Count from zero once, on the first dashboard paint. The final value is exact.
+function countUp(el, target, money) {
+  if (reducedMotion()) {
+    el.textContent = money ? inr(target) : String(target);
+    return;
+  }
+  const started = performance.now();
+  const duration = 900;
+  const frame = (now) => {
+    const progress = Math.min(1, (now - started) / duration);
+    const eased = 1 - Math.pow(1 - progress, 3);
+    const value = Math.round(target * eased);
+    el.textContent = money ? inr(value) : String(value);
+    if (progress < 1) requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
+function revealHome() {
+  if (state.homeAnimated) return;
+  state.homeAnimated = true;
+  // A hidden tab pauses CSS animations at their first frame, which would leave
+  // the cards invisible. Paint them without motion instead.
+  if (reducedMotion() || document.visibilityState === "hidden") return;
+  const cards = $$("#home-brief .card, #home-stats .stat");
+  cards.forEach((el, index) => {
+    el.classList.add("reveal");
+    el.style.animationDelay = `${Math.min(index * 70, 420)}ms`;
+    el.addEventListener("animationend", (event) => {
+      if (event.target !== el) return;
+      el.classList.remove("reveal");
+      el.style.animationDelay = "";
+    });
+  });
+  // Safety net: a paused or interrupted animation must not block hover lifts.
+  setTimeout(() => {
+    cards.forEach((el) => {
+      el.classList.remove("reveal");
+      el.style.animationDelay = "";
+    });
+  }, 1400);
+  $$("#home-stats strong[data-count]").forEach((el) => {
+    countUp(el, Number(el.dataset.count) || 0, el.dataset.money === "1");
   });
 }
 
@@ -489,6 +603,11 @@ function go(view, { focus = true } = {}) {
   if (view === "reports") renderReports();
   if (view === "settings") renderSettings();
   if (view === "ask") { renderQueue(); $("#message").focus({ preventScroll: true }); }
+  // The new view is visible now, so the language pill can be measured.
+  // Measure now and again after paint; a hidden tab pauses rAF.
+  moveNavIndicator();
+  positionLangPills();
+  requestAnimationFrame(() => { moveNavIndicator(); positionLangPills(); });
   if (focus) {
     $("#main").focus({ preventScroll: true });
     window.scrollTo(0, 0);
@@ -602,9 +721,10 @@ function renderHome() {
     `<div class="card empty"><h2>${t("home.empty", "No open items")}</h2><p class="muted">${t("home.empty_hint", "Prepare an order from the Ask screen, or open Inventory.")}</p><button class="btn" data-go="ask">${t("action.ask", "Ask VyapaarMate")}</button></div>`;
 
   $("#home-stats").innerHTML = `
-    <div class="stat"><span>${t("stat.revenue", "Revenue")}</span><strong>${inr(s?.revenue_paise || 0)}</strong><small>${s?.completed_orders || 0} ${t("stat.completed", "completed")}</small></div>
-    <div class="stat"><span>${t("stat.unpaid", "Unpaid")}</span><strong>${inr(s?.credit_outstanding_paise || 0)}</strong><small>${credit.length} ${t(credit.length === 1 ? "stat.customer_one" : "stat.customers", credit.length === 1 ? "customer" : "customers")}</small></div>
-    <div class="stat"><span>${t("stat.low", "Low stock")}</span><strong>${low.length}</strong><small>${t("stat.skus", "SKUs")}</small></div>`;
+    <div class="stat"><span>${t("stat.revenue", "Revenue")}</span><strong data-count="${s?.revenue_paise || 0}" data-money="1">${inr(s?.revenue_paise || 0)}</strong><small>${s?.completed_orders || 0} ${t("stat.completed", "completed")}</small></div>
+    <div class="stat"><span>${t("stat.unpaid", "Unpaid")}</span><strong data-count="${s?.credit_outstanding_paise || 0}" data-money="1">${inr(s?.credit_outstanding_paise || 0)}</strong><small>${credit.length} ${t(credit.length === 1 ? "stat.customer_one" : "stat.customers", credit.length === 1 ? "customer" : "customers")}</small></div>
+    <div class="stat"><span>${t("stat.low", "Low stock")}</span><strong data-count="${low.length}">${low.length}</strong><small>${t("stat.skus", "SKUs")}</small></div>`;
+  revealHome();
   renderQueue();
 }
 

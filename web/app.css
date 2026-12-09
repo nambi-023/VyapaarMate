@@ -353,3 +353,169 @@ a.btn { text-decoration: none; }
 .qty-pair { display: flex; gap: 8px; align-items: center; }
 .qty-pair input { width: 72px; min-height: 44px; }
 .qty-pair select { min-height: 44px; }
+
+/* ============================================================================
+   Motion and depth (Awwwards-style feel, vanilla CSS — no framework)
+   Only transform and opacity are animated for continuous motion. Shadows are
+   transitioned on hover only, which is a paint, not a layout, change.
+   ========================================================================== */
+:root {
+  --ease-out: cubic-bezier(0.25, 1, 0.5, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --shadow: 0 4px 20px -2px rgba(20, 32, 28, .05), 0 2px 8px -1px rgba(20, 32, 28, .02);
+  --shadow-soft: 0 4px 20px -2px rgba(20, 32, 28, .05), 0 2px 8px -1px rgba(20, 32, 28, .02);
+  --shadow-float: 0 18px 40px -12px rgba(20, 32, 28, .16), 0 6px 14px -6px rgba(20, 32, 28, .06);
+  --hairline: rgba(20, 32, 28, .055);
+}
+
+body { line-height: 1.6; }
+h1, h2 { letter-spacing: -.03em; }
+h3 { letter-spacing: -.015em; }
+.lede, .muted, .hint, .msg p, .brief-card p.muted { line-height: 1.65; }
+
+/* Soft depth instead of hard outlines. */
+.card, .stat, .row-card, .auth-card, .composer, .queue-item {
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-soft);
+}
+
+/* --------------------------------------------------------------- sidebar */
+.side-nav { position: relative; }
+.side-nav .nav-btn {
+  position: relative;
+  padding-left: 16px;
+  transition: background-color .3s var(--ease-out), color .3s var(--ease-out),
+              transform .3s var(--ease-out);
+}
+.side-nav .nav-btn .ic { transition: color .3s var(--ease-out), transform .3s var(--ease-out); }
+@media (hover: hover) {
+  .side-nav .nav-btn:hover { transform: translateX(4px); color: var(--green); }
+  .side-nav .nav-btn:hover .ic { color: var(--green); }
+}
+.side-nav .nav-btn[aria-current="page"] { background: var(--green-soft); color: var(--green); }
+.nav-indicator {
+  position: absolute; left: 3px; top: 0; width: 3px; height: 28px;
+  border-radius: 999px; background: var(--green); opacity: 0;
+  transition: transform .38s var(--ease-out), opacity .2s var(--ease-out);
+  pointer-events: none;
+}
+
+/* --------------------------------------------------------------- cards */
+.brief-card, .card, .stat { transition: transform .35s var(--ease-out), box-shadow .35s var(--ease-out), border-color .35s var(--ease-out); }
+@media (hover: hover) {
+  .brief-card:hover, .card:hover, .stat:hover {
+    transform: translateY(-3px);
+    box-shadow: var(--shadow-float);
+    border-color: rgba(20, 32, 28, .09);
+  }
+  .row-card { transition: transform .3s var(--ease-out), box-shadow .3s var(--ease-out); }
+  .row-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-float); }
+}
+
+/* Entrance: fade up 20px, staggered from JS. */
+.reveal { animation: vm-fade-up .6s var(--ease-out) backwards; }
+@keyframes vm-fade-up {
+  from { transform: translate3d(0, 20px, 0); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.stat strong { font-variant-numeric: tabular-nums; }
+
+/* --------------------------------------------------------------- buttons */
+.btn {
+  transition: transform .45s var(--ease-spring), background-color .3s var(--ease-out),
+              border-color .3s var(--ease-out), box-shadow .3s var(--ease-out), color .3s var(--ease-out);
+  will-change: transform;
+}
+@media (hover: hover) {
+  .btn:hover { transform: translateY(-1px) scale(1.02); box-shadow: 0 10px 24px -12px rgba(20, 32, 28, .35); }
+  .btn.primary:hover { box-shadow: 0 14px 28px -12px rgba(11, 107, 79, .55); }
+}
+.btn:active, .btn.primary:active { transform: scale(.95); transition-duration: .08s; transition-timing-function: var(--ease-out); }
+.btn:disabled:hover { transform: none; box-shadow: none; }
+.icon-btn { transition: background-color .3s var(--ease-out), transform .35s var(--ease-spring); }
+.icon-btn:active { transform: scale(.92); }
+
+/* Chips: quick prompts and filters. */
+.chip {
+  transition: transform .3s var(--ease-spring), background-color .3s var(--ease-out),
+              border-color .3s var(--ease-out), color .3s var(--ease-out);
+}
+@media (hover: hover) {
+  .chip:hover { transform: scale(1.04); }
+  .chips .chip:hover { background: #d5e9df; border-color: #b6dccc; }
+  .filter-row .chip:hover:not(.on) { background: var(--green-soft); border-color: #cfe2d8; }
+}
+
+/* --------------------------------------------------------------- ask view */
+.composer { transition: border-color .3s var(--ease-out), box-shadow .3s var(--ease-out); }
+.composer:focus-within {
+  border-color: rgba(11, 107, 79, .55);
+  box-shadow: 0 0 0 4px rgba(11, 107, 79, .10), 0 18px 40px -18px rgba(11, 107, 79, .35);
+}
+.composer textarea::placeholder { transition: opacity .3s var(--ease-out); }
+.composer textarea:focus::placeholder { opacity: 0; }
+.composer .btn.primary { position: relative; overflow: hidden; isolation: isolate; }
+.composer .btn.primary::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(110deg, transparent 20%, rgba(255, 255, 255, .38) 50%, transparent 80%);
+  transform: translateX(-120%);
+  transition: transform .7s var(--ease-out);
+  pointer-events: none;
+}
+@media (hover: hover) {
+  .composer .btn.primary:hover::after { transform: translateX(120%); }
+}
+.msg { animation: vm-bubble-in .5s var(--ease-spring) both; }
+@keyframes vm-bubble-in {
+  from { transform: translate3d(0, 14px, 0) scale(.98); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
+/* "Needs answer": a soft halo that only animates opacity and scale. */
+.tag.needs-answer { position: relative; isolation: isolate; }
+.tag.needs-answer::after {
+  content: ""; position: absolute; inset: -1px; border-radius: 999px;
+  background: var(--blue-soft); z-index: -1;
+  animation: vm-halo 2.8s var(--ease-out) infinite;
+}
+@keyframes vm-halo {
+  0%, 100% { transform: scale(1); opacity: 0; }
+  45% { transform: scale(1.35); opacity: .55; }
+}
+
+/* --------------------------------------------------------------- sign in */
+label.field input, label.field select, label.field textarea {
+  transition: border-color .25s var(--ease-out), box-shadow .35s var(--ease-out), background-color .25s var(--ease-out);
+}
+label.field input:focus, label.field select:focus, label.field textarea:focus {
+  outline: none;
+  border-color: rgba(11, 107, 79, .65);
+  box-shadow: 0 0 0 4px rgba(11, 107, 79, .12), 0 10px 26px -18px rgba(11, 107, 79, .5);
+}
+.auth-card { transition: box-shadow .4s var(--ease-out), transform .4s var(--ease-out); }
+
+/* Language pill: one element slides behind the chosen language. */
+.lang-row { position: relative; }
+.lang-row.lang-switch .chip {
+  position: relative; z-index: 1;
+  background: transparent; border-color: transparent;
+  transition: color .3s var(--ease-out), transform .3s var(--ease-spring);
+}
+.lang-row.lang-switch .chip:hover { transform: translateY(-1px); }
+.lang-row.lang-switch .chip[aria-checked="true"],
+.lang-row.lang-switch .chip[aria-pressed="true"] { background: transparent; color: #fff; border-color: transparent; }
+.lang-pill {
+  position: absolute; top: 0; left: 0; z-index: 0;
+  background: var(--ink); border-radius: 999px; opacity: 0;
+  transition: transform .38s var(--ease-out), width .38s var(--ease-out),
+              height .38s var(--ease-out), opacity .2s var(--ease-out);
+  pointer-events: none;
+}
+.auth-card .btn.primary { will-change: transform; }
+
+/* Dialog entrance uses the same curve. */
+dialog[open] { animation: vm-sheet-in .32s var(--ease-out); }
+@keyframes vm-sheet-in {
+  from { transform: translate3d(0, 18px, 0); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}

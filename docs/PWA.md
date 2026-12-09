@@ -77,7 +77,7 @@ Defects found in this walkthrough, all fixed before this record:
 ## M8 W1 addition: Delivery and returns
 
 The Delivery screen is live (it was an honest placeholder before). The shell cache
-is now `vm-shell-v12`. On a completed order the sheet offers **Dispatch** and
+is now `vm-shell-v16`. On a completed order the sheet offers **Dispatch** and
 **Record return**.
 
 Checked on a throwaway database (`VM_DB_PATH=/tmp/vm_w1.db`, API on 8604) at one
@@ -116,3 +116,27 @@ Not tested: a real phone, the install prompt, screen reader, or the new sheets a
 * No push notifications, no background sync, no install analytics.
 * Voice and photo inputs are disabled buttons with a written reason. They are
   not wired to anything.
+
+## Motion and depth (9 December 2026)
+
+The shell now has one small motion system. It is plain CSS and about 120 lines of
+JavaScript, so the app keeps its no-framework, no-build rule (decision D25).
+
+* **Curves:** `--ease-out: cubic-bezier(0.25, 1, 0.5, 1)` for movement and
+  `--ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1)` for buttons. Press scales a
+  button to 0.95 and the release springs back.
+* **Depth:** hard outlines are replaced by a hairline plus two soft shadows. Cards
+  lift 3px on hover and the shadow spreads.
+* **Sidebar:** items fade and slide right on hover. One green bar slides between
+  tabs; it is positioned from the active button, so no animation library is needed.
+* **Dashboard:** cards fade up 20px in a 70ms stagger, and the three stat numbers
+  count up once from zero. Both are skipped when the page is hidden or the user
+  asks for reduced motion, so nothing stays invisible.
+* **Ask:** the composer gets a green focus glow, the send button has a shine
+  sweep, bubbles spring in from below, and the "Needs answer" tag has a slow halo.
+* **Sign in and Settings:** one pill slides between languages, and input fields
+  fade in a soft green focus ring.
+* All repeated motion uses `transform` and `opacity` only. The existing
+  `prefers-reduced-motion` rule still turns every animation off.
+
+Shell cache: `vm-shell-v16`.

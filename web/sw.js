@@ -1,5 +1,5 @@
 /* VyapaarMate service worker: cache the shell, never cache API answers. */
-const CACHE = "vm-shell-v12";
+const CACHE = "vm-shell-v16";
 const SHELL = [
   "./",
   "./index.html",
