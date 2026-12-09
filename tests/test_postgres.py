@@ -44,10 +44,16 @@ def _second_connection(conn, pg_url: str):
 
 def test_migrations_apply_and_are_idempotent(db):
     conn, _business = db
-    assert current_version(conn) == "0004"
+    assert current_version(conn) == "0005"
     assert migrate(conn) == []
     rows = conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()
-    assert [row["version"] for row in rows] == ["0001", "0002", "0003", "0004"]
+    assert [row["version"] for row in rows] == [
+        "0001",
+        "0002",
+        "0003",
+        "0004",
+        "0005",
+    ]
 
 
 def test_generated_ids_come_back_for_inserts(db):

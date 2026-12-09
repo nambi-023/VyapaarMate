@@ -33,7 +33,7 @@ listed.
 | M4 UX spec, prototype, frontend ADR | **Done** | `docs/UX_SPEC.md`; static `prototype/` with six tasks; expert walkthrough in `docs/UX_TEST.md`; 19 screenshots in `docs/ux/`; D25 frontend ADR; no production code changed |
 | M5–M6 PWA | **Done** | `web/` shell, manifest, service worker, offline draft queue; walked through in `docs/PWA.md`; `tests/test_pwa.py` |
 | M7 PostgreSQL | **Done** | Dialect wrapper, connection pool, PostgreSQL migrations `0001`–`0004`, atomic stock and order claim; 184 tests pass on both backends plus 5 PostgreSQL race tests. Record: `docs/POSTGRES.md` |
-| M8 Workflow waves W1–W5 | **Not delivered** | Returns (partial), dispatch/delivery, supplies and payables, ageing and period BI remain absent. Gap table in `docs/BUILD_HANDOFF.md` |
+| M8 Workflow waves W1–W5 | **W1 complete, W2–W5 open** | W1 returns, dispatch, POD, partial delivery/backorder, swaps and COD in `docs/WORKFLOWS_W1.md`; 25 new tests. Batches/expiry, suppliers/payables, ageing and period BI are still absent |
 | M9 Production readiness | **Partial** | Backup/restore tool plus drill, login throttle, load check, readiness report in `docs/M9_READINESS.md`. Not production-ready: no HTTPS, monitoring, CI or M7/M8 |
 
 M1 detail: the API binds loopback only. M2 adds the session and role checks, so a
@@ -143,8 +143,10 @@ M2 limits, stated plainly:
 | Reject an order | **Working** | `core/approval.reject` |
 | Cancel a completed order and return stock | **Working** | `core/approval.cancel`, `tests/test_lifecycle.py` |
 | Printable bill per completed order | **Working** | `services/invoice_service.py`, Order history |
-| Packing / dispatch / delivery tracking | **Not built** | Lifecycle ends at `COMPLETED`; no courier, route or delivery status. |
-| Returns with partial quantities | **Partial** | Cancellation returns the whole order; there is no per-line partial return. |
+| Packing / dispatch / delivery tracking | **Working (W1)** | `deliveries`, `delivery_items`, `delivery_events`; POD required; status history; `docs/WORKFLOWS_W1.md` |
+| Returns with partial quantities | **Working (W1)** | Per-line partial returns, resellable or damaged, refunds, wrong-item swaps |
+| Partial deliveries and backorders | **Working (W1)** | Delivery summary computes remaining per line; `has_backorder` |
+| COD handling | **Partial (W1)** | Expected and collected amounts recorded; no payment row and no automatic money movement |
 
 ### Trust, audit and operations
 

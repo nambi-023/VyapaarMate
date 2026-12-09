@@ -58,7 +58,7 @@ Do not claim M7 from a shim that merely accepts a connection string.
 
 | Wave | Delivered | Missing |
 | --- | --- | --- |
-| W1 Order ops | Draft → approve → complete → cancel whole order, reject, clarify, bills, ledger | Partial returns, exchanges, delivery status, dispatch |
+| W1 Order ops | Draft → approve → complete → cancel whole order, reject, clarify, bills, ledger; **now** partial/damaged returns, swaps, dispatch, POD, partial delivery/backorder, COD record | — |
 | W2 Inventory | Receive, damage, return-in, adjustment, reorder levels, ledger, low-stock briefing | Batches, expiry, barcode, godown/multi-location, purchase orders |
 | W3 Finance | Customer payments with overpayment refusal, credit limit, CSV exports | Ageing buckets, statements, supplier payables, period comparisons, charts |
 | W4 Procurement | Free-text bill number on a stock receipt | Supplier records, POs, GRN, payables |

@@ -215,6 +215,9 @@ PLANNED_WRITES = {
     ("/api/v1/orders/{order_id}/cancel", "post"),
     ("/api/v1/customers/{key}/payments", "post"),
     ("/api/v1/stock/movements", "post"),
+    ("/api/v1/orders/{order_id}/deliveries", "post"),
+    ("/api/v1/deliveries/{delivery_id}/status", "post"),
+    ("/api/v1/orders/{order_id}/returns", "post"),
 }
 
 

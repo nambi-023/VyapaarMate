@@ -20,7 +20,7 @@ def test_fresh_database_reaches_the_latest_version(tmp_path):
     init_db(conn)
 
     done = applied(conn)
-    assert set(done) == {"0001", "0002", "0003", "0004"}
+    assert set(done) == {"0001", "0002", "0003", "0004", "0005"}
     assert {
         "schema_migrations",
         "sessions",

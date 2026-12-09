@@ -70,7 +70,8 @@ services, no message is ever sent to a customer (replies are drafts you copy).
 | WhatsApp / any real messaging channel | **Blocked** — not connected; replies are copyable drafts |
 | Low-stock thresholds | **Works** — `reorder_level` per SKU, low-stock card on the home screen |
 | Installable PWA (Tamil / English / Hindi, offline draft queue) | **Works** — `http://127.0.0.1:8600/app/`; record in `docs/PWA.md` |
-| Delivery / dispatch tracking | Not built |
+| Delivery / dispatch tracking, POD, partial delivery, COD record | **Works (W1)** — `docs/WORKFLOWS_W1.md` |
+| Partial returns, damaged returns, wrong-item swaps, refunds | **Works (W1)** — per line, stock ledger, credit note |
 | Multi-location inventory | Not built |
 | Staff roles beyond the seeded owner | Not built |
 | Accounting, GST, payroll, ERP, chatbot, React frontend | Not built (out of scope) |

@@ -779,6 +779,16 @@ def get_product(conn: sqlite3.Connection, business_id: int, sku: str) -> dict | 
     return dict(row) if row else None
 
 
+def product_by_id(
+    conn: sqlite3.Connection, business_id: int, row_id: int
+) -> dict | None:
+    row = conn.execute(
+        "SELECT * FROM products WHERE business_id = ? AND id = ?",
+        (int(business_id), int(row_id)),
+    ).fetchone()
+    return dict(row) if row else None
+
+
 def customer_rows(conn: sqlite3.Connection, business_id: int) -> list[dict]:
     rows = conn.execute(
         "SELECT * FROM customers WHERE business_id = ? ORDER BY name", (business_id,)
@@ -789,6 +799,16 @@ def customer_rows(conn: sqlite3.Connection, business_id: int) -> list[dict]:
 def get_customer(conn: sqlite3.Connection, business_id: int, key: str) -> dict | None:
     row = conn.execute(
         "SELECT * FROM customers WHERE business_id = ? AND key = ?", (business_id, key)
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def customer_by_id(
+    conn: sqlite3.Connection, business_id: int, row_id: int
+) -> dict | None:
+    row = conn.execute(
+        "SELECT * FROM customers WHERE business_id = ? AND id = ?",
+        (int(business_id), int(row_id)),
     ).fetchone()
     return dict(row) if row else None
 
@@ -1067,3 +1087,290 @@ def idempotency_delete(
         "DELETE FROM idempotency_records WHERE business_id = ? AND idempotency_key = ?",
         (int(business_id), key),
     )
+
+
+# --------------------------------------------------------------- delivery (W1)
+# A completed order can be delivered in parts. `delivery_items` records the lines
+# and quantities each dispatch covers, so a backorder is a computed fact, not a
+# guess. All functions are business-scoped; callers own the transaction.
+
+
+def create_delivery(
+    conn,
+    *,
+    business_id: int,
+    order_id: int,
+    status: str,
+    courier: str | None,
+    route: str | None,
+    tracking_no: str | None,
+    cod_amount_minor: int,
+    created_by: str,
+    created_at: str,
+    items: list[dict],
+) -> int:
+    cursor = conn.execute(
+        """
+        INSERT INTO deliveries
+            (business_id, order_id, status, courier, route, tracking_no,
+             cod_amount_minor, cod_collected_minor, created_by, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+        """,
+        (
+            int(business_id),
+            int(order_id),
+            status,
+            courier,
+            route,
+            tracking_no,
+            int(cod_amount_minor),
+            created_by,
+            created_at,
+            created_at,
+        ),
+    )
+    delivery_id = int(cursor.lastrowid)
+    for item in items:
+        conn.execute(
+            "INSERT INTO delivery_items (delivery_id, order_item_id, quantity) "
+            "VALUES (?, ?, ?)",
+            (delivery_id, int(item["order_item_id"]), int(item["quantity"])),
+        )
+    return delivery_id
+
+
+def get_delivery(conn, business_id: int, delivery_id: int) -> dict | None:
+    row = conn.execute(
+        "SELECT * FROM deliveries WHERE business_id = ? AND id = ?",
+        (int(business_id), int(delivery_id)),
+    ).fetchone()
+    if row is None:
+        return None
+    items = conn.execute(
+        """
+        SELECT di.*, oi.raw_name, oi.product_id AS product_row_id,
+               p.sku, p.name AS product_name
+          FROM delivery_items di
+          JOIN order_items oi ON oi.id = di.order_item_id
+          LEFT JOIN products p ON p.id = oi.product_id
+         WHERE di.delivery_id = ?
+         ORDER BY di.id
+        """,
+        (int(delivery_id),),
+    ).fetchall()
+    events = conn.execute(
+        "SELECT * FROM delivery_events WHERE delivery_id = ? ORDER BY id",
+        (int(delivery_id),),
+    ).fetchall()
+    view = dict(row)
+    view["items"] = [dict(item) for item in items]
+    view["events"] = [dict(event) for event in events]
+    return view
+
+
+def list_deliveries(conn, business_id: int, *, limit: int = 50) -> list[dict]:
+    rows = conn.execute(
+        """
+        SELECT d.*, o.status AS order_status, o.total_minor AS order_total_minor
+          FROM deliveries d JOIN orders o ON o.id = d.order_id
+         WHERE d.business_id = ?
+         ORDER BY d.id DESC LIMIT ?
+        """,
+        (int(business_id), int(limit)),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+_DELIVERY_FIELDS = frozenset(
+    {
+        "status",
+        "pod_name",
+        "pod_note",
+        "cod_collected_minor",
+        "cod_collected_at",
+        "dispatched_at",
+        "delivered_at",
+        "failed_at",
+        "route",
+        "courier",
+        "tracking_no",
+        "updated_at",
+    }
+)
+
+
+def update_delivery(conn, delivery_id: int, **fields) -> None:
+    unknown = set(fields) - _DELIVERY_FIELDS
+    if unknown:
+        raise ValueError(f"Unknown delivery field(s): {sorted(unknown)}")
+    assignments = [f"{key} = ?" for key in fields]
+    params = list(fields.values())
+    params.append(int(delivery_id))
+    conn.execute(
+        f"UPDATE deliveries SET {', '.join(assignments)} WHERE id = ?", params
+    )
+
+
+def add_delivery_event(
+    conn,
+    delivery_id: int,
+    *,
+    status: str,
+    note: str | None,
+    actor: str,
+    created_at: str,
+) -> int:
+    cursor = conn.execute(
+        "INSERT INTO delivery_events (delivery_id, status, note, actor, created_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (int(delivery_id), status, note, actor, created_at),
+    )
+    return int(cursor.lastrowid)
+
+
+def delivered_quantities(conn, order_id: int) -> dict[int, int]:
+    """Order item id -> quantity on deliveries that were actually delivered."""
+    rows = conn.execute(
+        """
+        SELECT di.order_item_id, SUM(di.quantity) AS qty
+          FROM delivery_items di
+          JOIN deliveries d ON d.id = di.delivery_id
+         WHERE d.order_id = ? AND d.status = 'DELIVERED'
+         GROUP BY di.order_item_id
+        """,
+        (int(order_id),),
+    ).fetchall()
+    return {int(row["order_item_id"]): int(row["qty"]) for row in rows}
+
+
+def dispatched_quantities(conn, order_id: int) -> dict[int, int]:
+    """Order item id -> quantity already promised on open dispatches."""
+    rows = conn.execute(
+        """
+        SELECT di.order_item_id, SUM(di.quantity) AS qty
+          FROM delivery_items di
+          JOIN deliveries d ON d.id = di.delivery_id
+         WHERE d.order_id = ? AND d.status IN ('PENDING', 'DISPATCHED')
+         GROUP BY di.order_item_id
+        """,
+        (int(order_id),),
+    ).fetchall()
+    return {int(row["order_item_id"]): int(row["qty"]) for row in rows}
+
+
+# ----------------------------------------------------------------- returns (W1)
+
+
+def create_return(
+    conn,
+    *,
+    business_id: int,
+    order_id: int,
+    customer_id: int | None,
+    reason: str,
+    status: str,
+    refund_method: str,
+    refund_minor: int,
+    replacement_product_id: int | None,
+    replacement_qty: int,
+    note: str | None,
+    actor: str,
+    created_at: str,
+    items: list[dict],
+) -> int:
+    cursor = conn.execute(
+        """
+        INSERT INTO returns
+            (business_id, order_id, customer_id, reason, status, refund_method,
+             refund_minor, replacement_product_id, replacement_qty, note, actor,
+             created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            int(business_id),
+            int(order_id),
+            customer_id,
+            reason,
+            status,
+            refund_method,
+            int(refund_minor),
+            replacement_product_id,
+            int(replacement_qty),
+            note,
+            actor,
+            created_at,
+        ),
+    )
+    return_id = int(cursor.lastrowid)
+    for item in items:
+        conn.execute(
+            """
+            INSERT INTO return_items
+                (return_id, order_item_id, product_id, quantity, condition,
+                 unit_price_minor, line_total_minor)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                return_id,
+                int(item["order_item_id"]),
+                item.get("product_id"),
+                int(item["quantity"]),
+                item["condition"],
+                item.get("unit_price_minor"),
+                item.get("line_total_minor"),
+            ),
+        )
+    return return_id
+
+
+def get_return(conn, business_id: int, return_id: int) -> dict | None:
+    row = conn.execute(
+        "SELECT * FROM returns WHERE business_id = ? AND id = ?",
+        (int(business_id), int(return_id)),
+    ).fetchone()
+    if row is None:
+        return None
+    items = conn.execute(
+        """
+        SELECT ri.*, oi.raw_name, p.sku, p.name AS product_name
+          FROM return_items ri
+          JOIN order_items oi ON oi.id = ri.order_item_id
+          LEFT JOIN products p ON p.id = ri.product_id
+         WHERE ri.return_id = ?
+         ORDER BY ri.id
+        """,
+        (int(return_id),),
+    ).fetchall()
+    view = dict(row)
+    view["items"] = [dict(item) for item in items]
+    return view
+
+
+def list_returns(conn, business_id: int, *, limit: int = 50) -> list[dict]:
+    rows = conn.execute(
+        """
+        SELECT r.*, o.raw_message AS order_message,
+               c.name AS customer_name
+          FROM returns r
+          JOIN orders o ON o.id = r.order_id
+          LEFT JOIN customers c ON c.id = r.customer_id
+         WHERE r.business_id = ?
+         ORDER BY r.id DESC LIMIT ?
+        """,
+        (int(business_id), int(limit)),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def returned_quantities(conn, order_id: int) -> dict[int, int]:
+    rows = conn.execute(
+        """
+        SELECT ri.order_item_id, SUM(ri.quantity) AS qty
+          FROM return_items ri JOIN returns r ON r.id = ri.return_id
+         WHERE r.order_id = ?
+         GROUP BY ri.order_item_id
+        """,
+        (int(order_id),),
+    ).fetchall()
+    return {int(row["order_item_id"]): int(row["qty"]) for row in rows}
+

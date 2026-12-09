@@ -74,6 +74,30 @@ Defects found in this walkthrough, all fixed before this record:
 9. The "Server unavailable" screen had no way to retry.
 10. Status tags wrapped mid-word in the order list.
 
+## M8 W1 addition: Delivery and returns
+
+The Delivery screen is live (it was an honest placeholder before). The shell cache
+is now `vm-shell-v12`. On a completed order the sheet offers **Dispatch** and
+**Record return**.
+
+Checked on a throwaway database (`VM_DB_PATH=/tmp/vm_w1.db`, API on 8604) at one
+Chromium viewport:
+
+* Delivery #1 for order #1 was created by the API, then opened in the PWA, marked
+  `DELIVERED` with receiver `Ravi`, and the list showed `received by Ravi` and
+  `collected ₹50.00` (COD). The history event was written.
+* A return on order #2 with quantity 1, reason `customer changed mind` and
+  `credit` ₹25 appeared as `Return #1 · CREDIT ₹25.00`; the customer balance fell
+  from ₹2,800.00 to ₹2,775.00 on the Customers screen.
+* The new reads (`/deliveries`, `/returns`, `/orders/{id}/delivery-summary`)
+  returned 200; the console stayed clean.
+
+Screenshot: `docs/ux/20-delivery-w1-390.png`. Full record:
+`docs/WORKFLOWS_W1.md`.
+
+Not tested: a real phone, the install prompt, screen reader, or the new sheets at
+320 px. The new screen text is English only.
+
 ## Limits
 
 * **Not tested on a real phone, tablet, iOS or a screen reader.** The preview

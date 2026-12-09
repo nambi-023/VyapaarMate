@@ -414,3 +414,176 @@ def test_a_client_supplied_business_id_is_rejected(api):
 
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "invalid_request"
+
+
+# --------------------------------------------------------- delivery and returns (W1)
+
+
+def _approve(client, order_id: int) -> dict:
+    response = client.post(
+        f"/api/v1/orders/{order_id}/approve",
+        json={},
+        headers={"Idempotency-Key": _key()},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_delivery_end_to_end_with_proof_and_cod(api):
+    client, conn, _business = api
+    order = _prepare(client)
+    _approve(client, order["id"])
+    item_id = order["items"][0]["id"]
+    key = _key()
+
+    created = client.post(
+        f"/api/v1/orders/{order['id']}/deliveries",
+        json={
+            "courier": "Local auto",
+            "route": "North",
+            "cod_amount_paise": 5000,
+            "lines": [{"order_item_id": item_id, "quantity": 1}],
+        },
+        headers={"Idempotency-Key": key},
+    )
+    replay = client.post(
+        f"/api/v1/orders/{order['id']}/deliveries",
+        json={
+            "courier": "Local auto",
+            "route": "North",
+            "cod_amount_paise": 5000,
+            "lines": [{"order_item_id": item_id, "quantity": 1}],
+        },
+        headers={"Idempotency-Key": key},
+    )
+
+    assert created.status_code == 201, created.text
+    assert replay.headers["Idempotent-Replay"] == "true"
+    delivery = created.json()
+    assert delivery["status"] == "PENDING"
+    assert conn.execute("SELECT COUNT(*) AS c FROM deliveries").fetchone()["c"] == 1
+
+    dispatched = client.post(
+        f"/api/v1/deliveries/{delivery['id']}/status",
+        json={"status": "DISPATCHED"},
+        headers={"Idempotency-Key": _key()},
+    )
+    assert dispatched.status_code == 200
+
+    no_proof = client.post(
+        f"/api/v1/deliveries/{delivery['id']}/status",
+        json={"status": "DELIVERED"},
+        headers={"Idempotency-Key": _key()},
+    )
+    assert no_proof.status_code == 422
+
+    delivered = client.post(
+        f"/api/v1/deliveries/{delivery['id']}/status",
+        json={"status": "DELIVERED", "pod_name": "Ravi", "cod_collected_paise": 5000},
+        headers={"Idempotency-Key": _key()},
+    )
+    assert delivered.status_code == 200, delivered.text
+    assert delivered.json()["pod_name"] == "Ravi"
+    assert delivered.json()["cod_collected_paise"] == 5000
+
+    summary = client.get(f"/api/v1/orders/{order['id']}/delivery-summary")
+    assert summary.status_code == 200
+    body = summary.json()
+    assert body["lines"][0]["delivered_qty"] == 1
+    assert body["lines"][0]["remaining_qty"] == 1
+    assert body["has_backorder"] is True
+
+    listed = client.get("/api/v1/deliveries")
+    assert listed.status_code == 200
+    assert listed.json()[0]["id"] == delivery["id"]
+
+
+def test_return_end_to_end_with_credit_refund(api):
+    client, conn, _business = api
+    order = _prepare_customer(client, "2 packet parle-g", "C002")
+    _approve(client, order["id"])
+    item_id = order["items"][0]["id"]
+    before = int(
+        conn.execute("SELECT unpaid_minor FROM customers WHERE key = 'C002'").fetchone()[
+            "unpaid_minor"
+        ]
+    )
+
+    response = client.post(
+        f"/api/v1/orders/{order['id']}/returns",
+        json={
+            "lines": [{"order_item_id": item_id, "quantity": 2, "condition": "resellable"}],
+            "reason": "customer_changed_mind",
+            "refund_method": "credit",
+            "refund_paise": 5000,
+        },
+        headers={"Idempotency-Key": _key()},
+    )
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["refund_paise"] == 5000
+    assert body["items"][0]["sku"] == "P007"
+    after = int(
+        conn.execute("SELECT unpaid_minor FROM customers WHERE key = 'C002'").fetchone()[
+            "unpaid_minor"
+        ]
+    )
+    assert after == before - 5000
+    assert client.get("/api/v1/returns").status_code == 200
+
+
+def test_delivery_role_can_update_delivery_but_not_prepare(api):
+    _client, conn, business = api
+    _make_user(conn, business, "delivery", "driver@local")
+    driver = _login("driver@local")
+    owner_order = _prepare(_client)
+    _approve(_client, owner_order["id"])
+    delivery = _client.post(
+        f"/api/v1/orders/{owner_order['id']}/deliveries",
+        json={},
+        headers={"Idempotency-Key": _key()},
+    ).json()
+
+    update = driver.post(
+        f"/api/v1/deliveries/{delivery['id']}/status",
+        json={"status": "DISPATCHED"},
+        headers={"Idempotency-Key": _key()},
+    )
+    prepare = driver.post(
+        "/api/v1/orders",
+        json={"text": "1 kg sugar"},
+        headers={"Idempotency-Key": _key()},
+    )
+
+    assert update.status_code == 200, update.text
+    assert prepare.status_code == 403
+
+
+def test_an_accountant_cannot_record_a_return(api):
+    _client, conn, business = api
+    _make_user(conn, business, "accountant", "books@local")
+    accountant = _login("books@local")
+    order = _prepare(_client)
+    _approve(_client, order["id"])
+
+    response = accountant.post(
+        f"/api/v1/orders/{order['id']}/returns",
+        json={
+            "lines": [{"order_item_id": order["items"][0]["id"], "quantity": 1}],
+            "reason": "other",
+        },
+        headers={"Idempotency-Key": _key()},
+    )
+
+    assert response.status_code == 403
+
+
+def _prepare_customer(client, text: str, customer_key: str) -> dict:
+    response = client.post(
+        "/api/v1/orders",
+        json={"text": text, "customer_key": customer_key},
+        headers={"Idempotency-Key": _key()},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()

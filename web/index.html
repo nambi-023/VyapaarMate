@@ -185,11 +185,11 @@
       <section class="view" data-view="delivery" aria-labelledby="delivery-h" hidden>
         <p class="eyebrow">Delivery</p>
         <h1 id="delivery-h">Delivery</h1>
-        <div class="card empty">
-          <h2>Not in this build</h2>
-          <p class="muted">Routes, dispatch and delivery status are not implemented. A completed order is not a delivered order.</p>
-          <button class="btn" data-go="orders">Open orders</button>
-        </div>
+        <p class="lede">Dispatch records, proof of delivery and COD. A completed order is not a delivered order.</p>
+        <div class="list" id="delivery-list"></div>
+        <h2 class="sub">Returns</h2>
+        <p class="muted">A return adds resellable stock back. A damaged return is received and written off. A wrong-item swap moves the replacement out of stock.</p>
+        <div class="list" id="return-list"></div>
       </section>
 
       <section class="view" data-view="reports" aria-labelledby="reports-h" hidden>

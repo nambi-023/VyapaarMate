@@ -13,6 +13,8 @@ ALL_PERMISSIONS = frozenset(
         "orders.write",
         "orders.approve",
         "stock.write",
+        "returns.write",
+        "delivery.write",
         "customers.read",
         "customers.write",
         "payments.write",
@@ -32,10 +34,18 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
             "orders.write",
             "customers.read",
             "customers.write",
+            "returns.write",
+            "delivery.write",
         }
     ),
     "warehouse": frozenset(
-        {"catalogue.read", "orders.read", "stock.write"}
+        {
+            "catalogue.read",
+            "orders.read",
+            "stock.write",
+            "returns.write",
+            "delivery.write",
+        }
     ),
     "salesperson": frozenset(
         {
@@ -45,9 +55,10 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
             "customers.read",
             "customers.write",
             "payments.write",
+            "returns.write",
         }
     ),
-    "delivery": frozenset({"orders.read"}),
+    "delivery": frozenset({"orders.read", "delivery.write"}),
     "accountant": frozenset(
         {
             "orders.read",

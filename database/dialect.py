@@ -53,6 +53,11 @@ _ID_TABLES = frozenset(
         "business_memberships",
         "sessions",
         "idempotency_records",
+        "deliveries",
+        "delivery_items",
+        "delivery_events",
+        "returns",
+        "return_items",
     }
 )
 

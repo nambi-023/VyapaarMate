@@ -145,7 +145,7 @@ def test_role_matrix_is_server_side_and_fails_closed():
     assert "orders.write" in operator
     assert "stock.write" in warehouse
     assert "customers.read" not in warehouse
-    assert delivery == frozenset({"orders.read"})
+    assert delivery == frozenset({"orders.read", "delivery.write"})
     with pytest.raises(permissions.UnknownRole):
         permissions.permissions_for("wizard")
 

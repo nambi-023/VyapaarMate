@@ -166,6 +166,8 @@ const state = {
   customers: [],
   orders: [],
   movements: [],
+  deliveries: [],
+  returns: [],
   summary: null,
   sales: [],
   capabilities: null,
@@ -483,6 +485,7 @@ function go(view, { focus = true } = {}) {
   if (view === "orders") renderOrders();
   if (view === "inventory") renderInventory();
   if (view === "customers") renderCustomers();
+  if (view === "delivery") renderDelivery();
   if (view === "reports") renderReports();
   if (view === "settings") renderSettings();
   if (view === "ask") { renderQueue(); $("#message").focus({ preventScroll: true }); }
@@ -500,13 +503,15 @@ function openSheet(title, html) {
 
 /* --------------------------------------------------------------------- data */
 async function loadData() {
-  const [products, customers, orders, movements, summary, sales] = await Promise.all([
+  const [products, customers, orders, movements, summary, sales, deliveries, returns] = await Promise.all([
     api("/products"),
     api("/customers"),
     api("/orders?limit=200"),
     api("/stock/movements?limit=25"),
     api("/reports/summary"),
     api("/reports/sales"),
+    api("/deliveries?limit=50"),
+    api("/returns?limit=50"),
   ]);
   state.products = products;
   state.customers = customers;
@@ -514,6 +519,8 @@ async function loadData() {
   state.movements = movements;
   state.summary = summary;
   state.sales = sales;
+  state.deliveries = deliveries;
+  state.returns = returns;
   if (!state.capabilities) {
     state.capabilities = await api("/capabilities").catch(() => null);
   }
@@ -531,6 +538,7 @@ function renderAll() {
   renderOrders();
   renderInventory();
   renderCustomers();
+  renderDelivery();
   renderReports();
   renderSettings();
   renderQueue();
@@ -651,6 +659,8 @@ function openOrder(id) {
   const [label, tone] = statusOf(order);
   const canApprove = order.status === "AWAITING_APPROVAL";
   const canCancel = order.status === "COMPLETED";
+  const canDeliver = order.status === "COMPLETED";
+  const canReturn = order.status === "COMPLETED";
   const canReject = canApprove || order.status === "ON_HOLD" || order.status === "NEEDS_CLARIFICATION";
   openSheet(
     `Order #${order.id}`,
@@ -664,10 +674,12 @@ function openOrder(id) {
      <div class="row">
        ${canApprove ? `<button class="btn primary" data-approve="${order.id}">${t("action.approve", "Approve order")}</button>` : ""}
        ${canReject ? `<button class="btn ghost" data-reject="${order.id}">Reject</button>` : ""}
+       ${canDeliver ? `<button class="btn" data-dispatch="${order.id}">Dispatch</button>` : ""}
+       ${canReturn ? `<button class="btn ghost" data-return="${order.id}">Record return</button>` : ""}
        ${canCancel ? `<button class="btn ghost" data-cancel="${order.id}">Cancel and return stock</button>` : ""}
        <button class="btn ghost" data-close>Close</button>
      </div>
-     <p class="hint">A completed order is not a delivered order. Delivery is not in this build.</p>`
+     <p class="hint">Approval moves stock. Dispatch and delivery are recorded separately on the Delivery screen, with proof of delivery and COD.</p>`
   );
 }
 
@@ -722,6 +734,183 @@ function cancelSheet(id) {
        </label>
        <button class="btn danger" type="submit">Cancel order</button>
      </form>`
+  );
+}
+
+/* ------------------------------------------------------ delivery and returns */
+const DELIVERY_TONE = {
+  PENDING: "amber", DELIVERED: "green", FAILED: "red", CANCELLED: "", DISPATCHED: "amber",
+};
+const DELIVERY_NEXT = {
+  PENDING: ["DISPATCHED", "DELIVERED", "FAILED", "CANCELLED"],
+  DISPATCHED: ["DELIVERED", "FAILED"],
+  FAILED: ["DISPATCHED", "CANCELLED"],
+  DELIVERED: [],
+  CANCELLED: [],
+};
+
+function renderDelivery() {
+  const list = $("#delivery-list");
+  if (list) {
+    list.innerHTML = state.deliveries.length
+      ? state.deliveries.map((row) => `
+          <div class="row-card">
+            <div>
+              <strong>Delivery #${row.id} · Order #${row.order_id}</strong>
+              <p class="muted">${esc(row.route || "No route")}${row.courier ? ` · ${esc(row.courier)}` : ""}${row.pod_name ? ` · received by ${esc(row.pod_name)}` : ""}</p>
+              <p class="muted">${esc(isoDate(row.created_at))}${row.cod_amount_paise ? ` · COD ${inr(row.cod_amount_paise)}` : ""}${row.cod_collected_paise ? ` · collected ${inr(row.cod_collected_paise)}` : ""}</p>
+            </div>
+            <div class="end">
+              <p class="tag ${DELIVERY_TONE[row.status] || ""}">${esc(row.status)}</p>
+              <button class="btn ghost" data-delivery="${row.id}">Open</button>
+            </div>
+          </div>`).join("")
+      : `<div class="card empty"><h2>No dispatches yet</h2><p class="muted">Open a completed order and choose Dispatch.</p></div>`;
+  }
+  const returns = $("#return-list");
+  if (returns) {
+    returns.innerHTML = state.returns.length
+      ? state.returns.map((row) => `
+          <div class="row-card">
+            <div>
+              <strong>Return #${row.id} · Order #${row.order_id}</strong>
+              <p class="muted">${esc(row.reason.replaceAll("_", " "))}${row.customer_name ? ` · ${esc(row.customer_name)}` : ""}${row.note ? ` · ${esc(row.note)}` : ""}</p>
+              <p class="muted">${esc(isoDate(row.created_at))}</p>
+            </div>
+            <div class="end">
+              <p class="tag ${row.refund_method === "none" ? "" : "amber"}">${row.refund_method === "none" ? "No refund" : `${esc(row.refund_method)} ${inr(row.refund_paise)}`}</p>
+            </div>
+          </div>`).join("")
+      : `<div class="card empty"><h2>No returns yet</h2><p class="muted">Open a completed order and choose Record return.</p></div>`;
+  }
+}
+
+async function openDispatch(orderId) {
+  const order = state.orders.find((row) => row.id === Number(orderId));
+  if (!order) return;
+  let summary;
+  try {
+    summary = await api(`/orders/${order.id}/delivery-summary`);
+  } catch (err) {
+    toast(err.message);
+    return;
+  }
+  const lines = summary.lines.filter((line) => line.remaining_qty > 0);
+  if (!lines.length) {
+    toast("Every line is already delivered, promised or returned.");
+    return;
+  }
+  openSheet(
+    `Dispatch order #${order.id}`,
+    `<form class="sheet-form" data-form="dispatch" data-id="${order.id}">
+       <p class="hint">Only the remaining quantity can be dispatched. Set a line to zero to keep it as a backorder.</p>
+       ${lines.map((line) => `
+         <label class="field">${esc(line.product_name)} · ${line.remaining_qty} left
+           <input type="number" name="qty-${line.order_item_id}" min="0" max="${line.remaining_qty}" value="${line.remaining_qty}">
+         </label>`).join("")}
+       <label class="field">Courier (optional)<input name="courier" maxlength="60"></label>
+       <label class="field">Route or area (optional)<input name="route" maxlength="60"></label>
+       <label class="field">COD to collect in ₹ (optional)<input type="number" name="cod" min="0" step="1" value="0"></label>
+       <p class="note" id="delivery-error" role="alert" hidden></p>
+       <button class="btn primary" type="submit">Create dispatch</button>
+       <p class="hint">Nothing is sent to the customer. Stock already left when the order was approved.</p>
+     </form>`
+  );
+}
+
+async function openReturn(orderId) {
+  const order = state.orders.find((row) => row.id === Number(orderId));
+  if (!order) return;
+  let summary;
+  try {
+    summary = await api(`/orders/${order.id}/delivery-summary`);
+  } catch (err) {
+    toast(err.message);
+    return;
+  }
+  const lines = summary.lines
+    .map((line) => ({ ...line, returnable: Math.max(0, line.ordered_qty - line.returned_qty) }))
+    .filter((line) => line.returnable > 0);
+  if (!lines.length) {
+    toast("Everything on this order is already returned.");
+    return;
+  }
+  openSheet(
+    `Return for order #${order.id}`,
+    `<form class="sheet-form" data-form="return" data-id="${order.id}">
+       <p class="hint">Resellable units go back to stock. Damaged units are received and written off. A swap moves the replacement out of stock.</p>
+       ${lines.map((line) => `
+         <div class="line-item">
+           <div><div class="name">${esc(line.product_name)}</div><div class="sub">${line.returnable} can still be returned</div></div>
+           <div class="qty-pair">
+             <input type="number" name="qty-${line.order_item_id}" min="0" max="${line.returnable}" value="0" aria-label="Quantity to return">
+             <select name="condition-${line.order_item_id}" aria-label="Condition">
+               <option value="resellable">Resellable</option>
+               <option value="damaged">Damaged</option>
+             </select>
+           </div>
+         </div>`).join("")}
+       <label class="field">Reason
+         <select name="reason">
+           <option value="customer_changed_mind">Customer changed mind</option>
+           <option value="damaged">Damaged</option>
+           <option value="expired">Expired</option>
+           <option value="wrong_item">Wrong item</option>
+           <option value="other">Other</option>
+         </select>
+       </label>
+       <label class="field">Refund
+         <select name="refund_method">
+           <option value="none">No refund</option>
+           <option value="cash">Cash refund</option>
+           <option value="credit">Credit the account</option>
+         </select>
+       </label>
+       <label class="field">Refund amount in ₹ (zero for none)<input type="number" name="refund" min="0" step="1" value="0"></label>
+       <label class="field">Replacement SKU for a wrong item (optional)
+         <select name="replacement_sku">
+           <option value="">No replacement</option>
+           ${state.products.map((row) => `<option value="${esc(row.sku)}">${esc(row.name)} · ${row.stock_qty} left</option>`).join("")}
+         </select>
+       </label>
+       <label class="field">Replacement quantity<input type="number" name="replacement_qty" min="0" max="99" value="0"></label>
+       <label class="field">Note (optional)<input name="note" maxlength="120"></label>
+       <p class="note" id="return-error" role="alert" hidden></p>
+       <button class="btn primary" type="submit">Record return</button>
+     </form>`
+  );
+}
+
+async function openDelivery(deliveryId) {
+  let row;
+  try {
+    row = await api(`/deliveries/${deliveryId}`);
+  } catch (err) {
+    toast(err.message);
+    return;
+  }
+  const next = DELIVERY_NEXT[row.status] || [];
+  openSheet(
+    `Delivery #${row.id} · order #${row.order_id}`,
+    `<p class="tag ${DELIVERY_TONE[row.status] || ""}">${esc(row.status)}</p>
+     <p class="muted">${esc(row.route || "No route")}${row.courier ? ` · ${esc(row.courier)}` : ""}</p>
+     ${row.items.map((line) => `<div class="line-item"><div><div class="name">${esc(line.product_name)}</div><div class="sub">${esc(line.sku || "No SKU")}</div></div><div class="money"><strong>${line.quantity}</strong></div></div>`).join("")}
+     ${row.cod_amount_paise ? `<div class="total"><span>COD expected</span><strong>${inr(row.cod_amount_paise)}</strong></div>` : ""}
+     ${row.pod_name ? `<p class="note">Received by ${esc(row.pod_name)}${row.pod_note ? ` · ${esc(row.pod_note)}` : ""}</p>` : ""}
+     <h2 class="sub">History</h2>
+     ${row.events.map((event) => `<div class="line-item"><div><div class="name">${esc(event.status)}</div><div class="sub">${esc(isoDate(event.created_at))}${event.note ? ` · ${esc(event.note)}` : ""}</div></div><div class="money">${esc(event.actor || "")}</div></div>`).join("")}
+     ${next.length ? `
+     <form class="sheet-form" data-form="delivery-status" data-id="${row.id}">
+       <label class="field">New status
+         <select name="status">${next.map((status) => `<option value="${status}">${status}</option>`).join("")}</select>
+       </label>
+       <label class="field">Received by (needed for Delivered)<input name="pod_name" maxlength="60" value="${esc(row.pod_name || "")}"></label>
+       <label class="field">COD collected in ₹<input type="number" name="cod" min="0" step="1" value="${Math.round((row.cod_collected_paise || row.cod_amount_paise || 0) / 100)}"></label>
+       <label class="field">Note<input name="note" maxlength="120"></label>
+       <p class="note" id="delivery-error" role="alert" hidden></p>
+       <button class="btn primary" type="submit">Save status</button>
+     </form>` : `<p class="hint">This delivery is closed. History stays here.</p>`}
+     <button class="btn ghost" data-close>Close</button>`
   );
 }
 
@@ -1031,6 +1220,15 @@ document.addEventListener("click", async (event) => {
   const cancel = target.closest("[data-cancel]");
   if (cancel) { cancelSheet(cancel.dataset.cancel); return; }
 
+  const dispatch = target.closest("[data-dispatch]");
+  if (dispatch) { await openDispatch(dispatch.dataset.dispatch); return; }
+
+  const returnButton = target.closest("[data-return]");
+  if (returnButton) { await openReturn(returnButton.dataset.return); return; }
+
+  const delivery = target.closest("[data-delivery]");
+  if (delivery) { await openDelivery(delivery.dataset.delivery); return; }
+
   const stock = target.closest("[data-stock]");
   if (stock) { stockSheet(stock.dataset.stock); return; }
 
@@ -1127,6 +1325,115 @@ sheet.addEventListener("submit", async (event) => {
       await loadData();
       renderAll();
       toast(`${inr(result.amount_paise)} received. Balance is now ${inr(result.balance_after_paise)}.`);
+    } catch (err) {
+      error.textContent = err.message;
+      error.hidden = false;
+    }
+    return;
+  }
+
+  if (form.dataset.form === "dispatch") {
+    const error = $("#delivery-error");
+    const lines = [];
+    for (const input of form.querySelectorAll("input[name^='qty-']")) {
+      const quantity = Number(input.value || 0);
+      if (quantity > 0) {
+        lines.push({ order_item_id: Number(input.name.slice(4)), quantity });
+      }
+    }
+    if (!lines.length) {
+      error.textContent = "Dispatch at least one unit, or close this sheet.";
+      error.hidden = false;
+      return;
+    }
+    try {
+      await api(`/orders/${form.dataset.id}/deliveries`, {
+        method: "POST",
+        key: uuid(),
+        body: {
+          courier: String(data.get("courier") || "").trim() || null,
+          route: String(data.get("route") || "").trim() || null,
+          cod_amount_paise: Math.round(Number(data.get("cod") || 0) * 100),
+          lines,
+        },
+      });
+      sheet.close();
+      await loadData();
+      renderAll();
+      go("delivery");
+      toast("Dispatch created. Mark it delivered when the goods arrive.");
+    } catch (err) {
+      error.textContent = err.message;
+      error.hidden = false;
+    }
+    return;
+  }
+
+  if (form.dataset.form === "delivery-status") {
+    const error = $("#delivery-error");
+    const status = String(data.get("status"));
+    const body = {
+      status,
+      pod_name: String(data.get("pod_name") || "").trim() || null,
+      pod_note: String(data.get("note") || "").trim() || null,
+      note: String(data.get("note") || "").trim() || null,
+    };
+    if (status === "DELIVERED") {
+      body.cod_collected_paise = Math.round(Number(data.get("cod") || 0) * 100);
+    }
+    try {
+      await api(`/deliveries/${form.dataset.id}/status`, { method: "POST", key: uuid(), body });
+      sheet.close();
+      await loadData();
+      renderAll();
+      toast(`Delivery updated to ${status}.`);
+    } catch (err) {
+      error.textContent = err.message;
+      error.hidden = false;
+    }
+    return;
+  }
+
+  if (form.dataset.form === "return") {
+    const error = $("#return-error");
+    const lines = [];
+    for (const input of form.querySelectorAll("input[name^='qty-']")) {
+      const quantity = Number(input.value || 0);
+      if (quantity > 0) {
+        const orderItemId = Number(input.name.slice(4));
+        const condition = form.querySelector(`[name='condition-${orderItemId}']`);
+        lines.push({
+          order_item_id: orderItemId,
+          quantity,
+          condition: condition ? condition.value : "resellable",
+        });
+      }
+    }
+    if (!lines.length) {
+      error.textContent = "Enter a quantity for at least one line.";
+      error.hidden = false;
+      return;
+    }
+    const replacement = String(data.get("replacement_sku") || "");
+    const body = {
+      lines,
+      reason: String(data.get("reason")),
+      refund_method: String(data.get("refund_method")),
+      refund_paise: Math.round(Number(data.get("refund") || 0) * 100),
+      note: String(data.get("note") || "").trim() || null,
+    };
+    if (replacement) {
+      body.replacement_sku = replacement;
+      body.replacement_qty = Number(data.get("replacement_qty") || 0);
+    }
+    try {
+      await api(`/orders/${form.dataset.id}/returns`, { method: "POST", key: uuid(), body });
+      sheet.close();
+      await addMessage(`<p class="tag green">Return recorded</p><h3>Stock is back in the ledger</h3><p class="muted">Resellable units are in stock. Damaged units were written off. Refunds are recorded, never sent.</p>`);
+      await loadData();
+      renderAll();
+      go("delivery");
+      toast("Return recorded.");
     } catch (err) {
       error.textContent = err.message;
       error.hidden = false;

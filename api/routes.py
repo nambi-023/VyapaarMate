@@ -26,7 +26,13 @@ from api.schemas import (
     ApprovalResult,
     AuthStatus,
     Capabilities,
+    CreateDeliveryRequest,
+    CreateReturnRequest,
     Customer,
+    Delivery,
+    DeliveryListRow,
+    DeliveryStatusRequest,
+    DeliverySummary,
     Health,
     LoginRequest,
     NoteRequest,
@@ -36,6 +42,8 @@ from api.schemas import (
     PrepareOrderRequest,
     Product,
     ReportSummary,
+    ReturnListRow,
+    ReturnRecord,
     SalesRow,
     SessionResponse,
     SetupRequest,
@@ -48,8 +56,10 @@ from application import catalogue as catalogue_use_cases
 from application import customers as customer_use_cases
 from application import inventory as inventory_use_cases
 from application import orders as order_use_cases
+from application import delivery as delivery_use_cases
 from application import payments as payment_use_cases
 from application import reports as report_use_cases
+from application import returns as return_use_cases
 from application.context import ActorContext
 from application.errors import Conflict
 from auth import service as auth_service
@@ -492,3 +502,154 @@ def orders_csv(
         media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="vyapaarmate-orders.csv"'},
     )
+
+
+# ---------------------------------------------------------- delivery and returns
+
+
+@router.post(
+    "/orders/{order_id}/deliveries",
+    response_model=Delivery,
+    status_code=201,
+    tags=["delivery"],
+)
+def create_delivery(
+    order_id: int,
+    request: Request,
+    body: CreateDeliveryRequest | None = None,
+    conn: sqlite3.Connection = Depends(get_conn),
+    ctx: ActorContext = Depends(get_write_context),
+):
+    payload = body.model_dump() if body else {}
+    return idempotency.run(
+        request=request,
+        conn=conn,
+        ctx=ctx,
+        payload=payload,
+        status_code=201,
+        action=lambda: delivery_use_cases.create_delivery(
+            conn,
+            ctx,
+            order_id,
+            courier=payload.get("courier"),
+            route=payload.get("route"),
+            tracking_no=payload.get("tracking_no"),
+            cod_amount_paise=payload.get("cod_amount_paise", 0),
+            lines=payload.get("lines"),
+            note=payload.get("note"),
+        ),
+    )
+
+
+@router.get("/deliveries", response_model=list[DeliveryListRow], tags=["delivery"])
+def list_deliveries(
+    limit: int = Query(50, ge=1, le=200),
+    conn: sqlite3.Connection = Depends(get_conn),
+    ctx: ActorContext = Depends(get_context),
+) -> list[dict]:
+    return delivery_use_cases.list_deliveries(conn, ctx, limit=limit)
+
+
+@router.get("/deliveries/{delivery_id}", response_model=Delivery, tags=["delivery"])
+def get_delivery(
+    delivery_id: int,
+    conn: sqlite3.Connection = Depends(get_conn),
+    ctx: ActorContext = Depends(get_context),
+) -> dict:
+    return delivery_use_cases.get_delivery(conn, ctx, delivery_id)
+
+
+@router.post(
+    "/deliveries/{delivery_id}/status",
+    response_model=Delivery,
+    tags=["delivery"],
+)
+def update_delivery_status(
+    delivery_id: int,
+    request: Request,
+    body: DeliveryStatusRequest,
+    conn: sqlite3.Connection = Depends(get_conn),
+    ctx: ActorContext = Depends(get_write_context),
+):
+    return idempotency.run(
+        request=request,
+        conn=conn,
+        ctx=ctx,
+        payload=body.model_dump(),
+        status_code=200,
+        action=lambda: delivery_use_cases.update_delivery(
+            conn,
+            ctx,
+            delivery_id,
+            body.status,
+            pod_name=body.pod_name,
+            pod_note=body.pod_note,
+            cod_collected_paise=body.cod_collected_paise,
+            note=body.note,
+        ),
+    )
+
+
+@router.get(
+    "/orders/{order_id}/delivery-summary",
+    response_model=DeliverySummary,
+    tags=["delivery"],
+)
+def delivery_summary(
+    order_id: int,
+    conn: sqlite3.Connection = Depends(get_conn),
+    ctx: ActorContext = Depends(get_context),
+) -> dict:
+    return delivery_use_cases.delivery_summary(conn, ctx, order_id)
+
+
+@router.post(
+    "/orders/{order_id}/returns",
+    response_model=ReturnRecord,
+    status_code=201,
+    tags=["returns"],
+)
+def create_return(
+    order_id: int,
+    request: Request,
+    body: CreateReturnRequest,
+    conn: sqlite3.Connection = Depends(get_conn),
+    ctx: ActorContext = Depends(get_write_context),
+):
+    return idempotency.run(
+        request=request,
+        conn=conn,
+        ctx=ctx,
+        payload=body.model_dump(),
+        status_code=201,
+        action=lambda: return_use_cases.record_return(
+            conn,
+            ctx,
+            order_id,
+            [line.model_dump() for line in body.lines],
+            reason=body.reason,
+            refund_method=body.refund_method,
+            refund_paise=body.refund_paise,
+            replacement_sku=body.replacement_sku,
+            replacement_qty=body.replacement_qty,
+            note=body.note,
+        ),
+    )
+
+
+@router.get("/returns", response_model=list[ReturnListRow], tags=["returns"])
+def list_returns(
+    limit: int = Query(50, ge=1, le=200),
+    conn: sqlite3.Connection = Depends(get_conn),
+    ctx: ActorContext = Depends(get_context),
+) -> list[dict]:
+    return return_use_cases.list_returns(conn, ctx, limit=limit)
+
+
+@router.get("/returns/{return_id}", response_model=ReturnRecord, tags=["returns"])
+def get_return(
+    return_id: int,
+    conn: sqlite3.Connection = Depends(get_conn),
+    ctx: ActorContext = Depends(get_context),
+) -> dict:
+    return return_use_cases.get_return(conn, ctx, return_id)
